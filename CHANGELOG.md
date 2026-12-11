@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.6.1
 
 ### Fixes
+
+- **Path tracking timeout no longer resets the crossing**: in 1.6.0 the timeout set both zones to "empty" while someone was still under the sensor. Standing longer than the timeout and turning back was counted, and a crossing with a pause was lost. The timeout now only publishes "Timeout" (once per crossing); the crossing ends when both zones are empty. Counting without timeout is unchanged (checked against the 1.6.0 algorithm in `tests/`).
+- **Range status is evaluated**: readings use `VL53L1X_GetResult()` (distance and range status in one read). No-target readings make the zone empty, failed readings are ignored instead of being taken as a new measurement, and after 3 failed readings in a row the zone is cleared, so it cannot stay occupied on stale values. Counts per zone are logged every 60 s.
+
+### New Features
+
+- **Event diagnostics**: one line per finished event in the log and in the optional `event_diagnostics` text sensor (result, duration, zone sequence, smallest distance per zone during and shortly before the event, readings below `min`, no-target and failed readings).
+- **Host tests** for the counting logic (`tests/`, `make -C tests`), also run in CI. The counting logic moved into `path_tracker.h` without ESPHome dependencies.
 
 - **Distance sensors stay `unknown` on ESPHome ≥ 2026.5.0**: `Roode` is a `PollingComponent` but used `cv.COMPONENT_SCHEMA`, so no update interval was ever set. Up to ESPHome 2026.4 the default constructor meant "update on every loop"; since 2026.5.0 ([esphome#15832](https://github.com/esphome/esphome/pull/15832)) it means "never", so `update()` and with it `distance_entry`/`distance_exit` stopped publishing. The `roode` block now uses `cv.polling_component_schema("1s")` and accepts `update_interval` (default `1s`). Counting is unaffected, it runs in `loop()`.
 

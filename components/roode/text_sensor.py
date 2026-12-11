@@ -14,8 +14,9 @@ DEPENDENCIES = ["roode"]
 VERSION = "version"
 ENTRY_EXIT_EVENT = "entry_exit_event"
 STATUS = "sensor_status"
+EVENT_DIAGNOSTICS = "event_diagnostics"
 
-TYPES = [VERSION, ENTRY_EXIT_EVENT, STATUS]
+TYPES = [VERSION, ENTRY_EXIT_EVENT, STATUS, EVENT_DIAGNOSTICS]
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -35,6 +36,19 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(ENTRY_EXIT_EVENT): text_sensor.text_sensor_schema().extend(
             {
                 cv.Optional(CONF_ICON, default="mdi:sign-direction"): cv.icon,
+                cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
+                cv.Optional(
+                    CONF_ENTITY_CATEGORY,
+                    default=ENTITY_CATEGORY_DIAGNOSTIC,
+                ): cv.entity_category,
+            }
+        ),
+
+        # One line per finished event: result, duration, zone sequence, per zone the smallest distance,
+        # the smallest distance shortly before the event, reads, readings below min, no-target and invalid reads.
+        cv.Optional(EVENT_DIAGNOSTICS): text_sensor.text_sensor_schema().extend(
+            {
+                cv.Optional(CONF_ICON, default="mdi:clipboard-text-search"): cv.icon,
                 cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
                 cv.Optional(
                     CONF_ENTITY_CATEGORY,

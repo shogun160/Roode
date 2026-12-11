@@ -26,6 +26,8 @@ class VL53L1X : public i2c::I2CDevice, public Component {
   float get_setup_priority() const override { return setup_priority::DATA; };
 
   optional<uint16_t> read_distance(ROI *roi, VL53L1_Error &error);
+  /** Like read_distance(), and also returns the range status (VL53L1X_GetResult().Status, 255 = unknown). */
+  optional<uint16_t> read_distance(ROI *roi, VL53L1_Error &error, uint8_t &range_status);
   void set_ranging_mode(const RangingMode *mode);
 
   void set_xshut_pin(GPIOPin *pin) { this->xshut_pin = pin; }

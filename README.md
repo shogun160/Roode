@@ -150,9 +150,8 @@ roode:
     # min: 50mm
     # max: 234cm
 
-  # Path tracking timeout: resets state machine if someone enters halfway and turns back.
-  # This prevents the algorithm from getting stuck waiting for a crossing to complete.
-  # Set to 0s to disable timeout (not recommended).
+  # Path tracking timeout: publishes "Timeout" to entry_exit_event if a crossing shows no zone change
+  # for this long. Since 1.6.1 it only reports; the running crossing is kept. Set to 0s to disable.
   path_tracking_timeout: 3s
 
   # Adaptive threshold: continuously adjusts idle baseline to handle environmental drift
@@ -239,6 +238,10 @@ text_sensor:
   - platform: roode
     entry_exit_event:
       name: $friendly_name last direction
+  - platform: roode
+    # Optional: one line per finished event, for tuning (see "Event diagnostics")
+    event_diagnostics:
+      name: $friendly_name event diagnostics
 ```
 
 ### Threshold distance
@@ -269,19 +272,40 @@ Roode v1.6.0 introduces two features to improve counting reliability:
 
 **Problem:** If someone enters the detection area but turns back without completing a crossing, the state machine could get stuck waiting for the crossing to complete.
 
-**Solution:** The `path_tracking_timeout` option (default: 3 seconds) automatically resets the state machine if no state change occurs within the timeout period.
+**Since 1.6.1 the timeout only reports.** In 1.6.0 it reset both zones to "empty" while someone was still standing under the sensor. A person who stopped for longer than the timeout and then turned back was counted, and a person who paused while walking through was not. The crossing now ends only when both zones are really empty.
 
 ```yaml
 roode:
-  path_tracking_timeout: 3s  # Reset if no activity for 3 seconds
+  path_tracking_timeout: 3s  # report "Timeout" after 3 s without a zone change, 0s = off
 ```
 
-When a timeout occurs:
-- The state machine is reset to idle
-- A "Timeout" event is published to the `entry_exit_event` sensor
-- No count change occurs (the incomplete crossing is ignored)
+When the timeout is reached:
+- A "Timeout" event is published to the `entry_exit_event` sensor (once per crossing)
+- The running crossing is kept and counted normally when it completes
 
-You can monitor these events in Home Assistant to detect frequent turn-backs.
+#### Range status
+
+Every reading is taken together with the sensor's range status (`VL53L1X_GetResult`):
+- valid (0, 6): the distance is used
+- no target (2 signal fail, 4 out of range): the zone counts as empty
+- failed (1 sigma, 3 min range, 5 hardware, 7 wrap, I2C errors): the reading is ignored and the zone keeps its state; after 3 failed readings in a row the zone counts as empty, so it cannot stay "occupied" on stale values
+- other codes: the distance is used, as before, and counted as "unknown"
+
+Every 60 s the log shows the counts per zone (INFO if anything else than valid readings occurred).
+
+#### Event diagnostics
+
+With the optional `event_diagnostics` text sensor (and always in the log) Roode publishes one line per finished event, e.g.
+
+```
+Entry 1045ms seq=2,3,1,0 | z0 min=450 pre=2300 n=10 lo=0 nt=0 err=0 | z1 min=480 pre=480 n=10 lo=0 nt=0 err=0
+```
+
+- result: `Entry`, `Exit`, `Invalid` (complete, but e.g. turned back) or `Discarded` (too short, e.g. only one zone)
+- duration and the zone sequence (1 = zone 0, 2 = zone 1, 3 = both, 0 = empty), `timeout` if it was reached
+- per zone: smallest distance during the event, smallest distance in the 1.5 s before it (`pre`), readings (`n`), readings at or below `min` (`lo`), no-target (`nt`) and failed readings (`err`)
+
+This shows why a crossing was missed, for example a head outside the detection window or a door covering a zone.
 
 #### Adaptive Thresholds
 
@@ -412,9 +436,9 @@ lower right.
 
 **Question:** I see many "Timeout" events in the entry_exit_event sensor?
 
-**Answer:** Timeout events occur when someone enters the detection area but doesn't complete a crossing. This is normal behavior. However, frequent timeouts might indicate:
+**Answer:** Timeout events occur when a crossing shows no zone change for `path_tracking_timeout` (someone standing still, or a zone stuck as occupied). Since 1.6.1 they are only reported and do not change counting. Frequent timeouts might indicate:
 
-1. **Timeout too short**: Increase `path_tracking_timeout` if people walk slowly through the doorway
+1. **Timeout too short**: Increase `path_tracking_timeout` if people often stand in the doorway
 2. **Threshold issues**: The detection thresholds might be triggering on objects that aren't people (pets, swinging doors)
 3. **Sensor placement**: The sensor might be detecting movement outside the intended area
 

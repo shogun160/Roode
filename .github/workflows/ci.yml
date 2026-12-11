@@ -4,9 +4,17 @@ on:
     paths:
       - "components/**"
       - "ci/**"
+      - "tests/**"
   workflow_dispatch:
 
 jobs:
+  host-tests:
+    name: Host tests (counting logic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@master
+      - name: Build and run
+        run: make -C tests
   validate:
     strategy:
       matrix:

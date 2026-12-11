@@ -11,22 +11,24 @@ void Zone::dump_config() const {
                 threshold->max_percentage.value_or((threshold->max * 100) / threshold->idle), threshold->idle);
 }
 
-VL53L1_Error Zone::readDistance(TofSensor *distanceSensor) {
+ReadingKind Zone::readDistance(TofSensor *distanceSensor) {
   last_sensor_status = sensor_status;
 
-  auto result = distanceSensor->read_distance(roi, sensor_status);
+  uint8_t range_status = 255;
+  auto result = distanceSensor->read_distance(roi, sensor_status, range_status);
+  last_range_status = range_status;
   if (!result.has_value()) {
-    return sensor_status;
+    // I2C/driver error: do not reuse the old samples as a new measurement
+    sample_window.add(ReadingKind::Invalid, 0);
+    return ReadingKind::Invalid;
   }
 
-  last_distance = result.value();
-  samples.insert(samples.begin(), result.value());
-  if (samples.size() > max_samples) {
-    samples.pop_back();
-  };
-  min_distance = *std::min_element(samples.begin(), samples.end());
-
-  return sensor_status;
+  ReadingKind kind = classify_range_status(range_status);
+  if (kind == ReadingKind::Valid || kind == ReadingKind::Unknown) {
+    last_distance = result.value();
+  }
+  sample_window.add(kind, result.value());
+  return kind;
 }
 
 /**
@@ -127,11 +129,9 @@ int Zone::getOptimizedValues(int *values, int sum, int size) {
 }
 
 uint16_t Zone::getDistance() const { return this->last_distance; }
-uint16_t Zone::getMinDistance() const { return this->min_distance; }
+uint16_t Zone::getMinDistance() const { return this->sample_window.min_distance(); }
 
-bool Zone::isOccupied() const {
-  return min_distance < threshold->max && min_distance > threshold->min;
-}
+bool Zone::isOccupied() const { return sample_window.occupied(threshold->min, threshold->max); }
 
 void Zone::updateAdaptiveThreshold(float alpha) {
   // Only update if we have a valid distance reading above our max threshold

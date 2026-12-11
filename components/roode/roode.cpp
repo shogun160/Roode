@@ -5,7 +5,7 @@ namespace roode {
 void Roode::dump_config() {
   ESP_LOGCONFIG(TAG, "Roode:");
   ESP_LOGCONFIG(TAG, "  Sample size: %d", samples);
-  ESP_LOGCONFIG(TAG, "  Path tracking timeout: %lu ms", path_tracking_timeout_ms_);
+  ESP_LOGCONFIG(TAG, "  Path tracking timeout: %lu ms (reports only, does not reset)", (unsigned long) tracker_.get_timeout());
   ESP_LOGCONFIG(TAG, "  Adaptive thresholds: %s", adaptive_threshold_enabled_ ? "enabled" : "disabled");
   if (adaptive_threshold_enabled_) {
     ESP_LOGCONFIG(TAG, "    Update interval: %lu ms", adaptive_threshold_interval_ms_);
@@ -31,8 +31,8 @@ void Roode::setup() {
 
   // Initialize timestamps for new features
   uint32_t now = millis();
-  last_state_change_time_ = now;
   last_adaptive_update_time_ = now;
+  last_status_summary_ms_ = now;
   zones_empty_since_ = now;
 
   calibrate_zones();
@@ -41,7 +41,7 @@ void Roode::setup() {
     ESP_LOGI(SETUP, "Adaptive thresholds enabled (interval: %lu ms, alpha: %.2f)",
              adaptive_threshold_interval_ms_, adaptive_threshold_alpha_);
   }
-  ESP_LOGI(SETUP, "Path tracking timeout: %lu ms", path_tracking_timeout_ms_);
+  ESP_LOGI(SETUP, "Path tracking timeout: %lu ms (reports only)", (unsigned long) tracker_.get_timeout());
 }
 
 void Roode::update() {
@@ -54,9 +54,11 @@ void Roode::update() {
 }
 
 void Roode::loop() {
-  this->current_zone->readDistance(distanceSensor);
-  path_tracking(this->current_zone);
+  ReadingKind kind = this->current_zone->readDistance(distanceSensor);
+  count_reading_(this->current_zone->id, kind);
+  path_tracking(this->current_zone, kind);
   handle_sensor_status();
+  log_status_summary_(millis());
 
   // Adaptive threshold update when both zones are empty
   if (adaptive_threshold_enabled_) {
@@ -85,142 +87,98 @@ bool Roode::handle_sensor_status() {
   return check_status;
 }
 
-void Roode::resetPathTracking() {
-  path_track_[0] = 0;
-  path_track_[1] = 0;
-  path_track_[2] = 0;
-  path_track_[3] = 0;
-  path_track_filling_size_ = 1;
-  left_previous_status_ = NOBODY;
-  right_previous_status_ = NOBODY;
-  last_state_change_time_ = millis();
-  ESP_LOGD(TAG, "Path tracking state reset (timeout or completion)");
+void Roode::count_reading_(uint8_t zone_id, ReadingKind kind) {
+  StatusCounts &c = status_counts_[zone_id ? 1 : 0];
+  switch (kind) {
+    case ReadingKind::Valid:
+      c.valid++;
+      break;
+    case ReadingKind::NoTarget:
+      c.no_target++;
+      break;
+    case ReadingKind::Invalid:
+      c.invalid++;
+      break;
+    case ReadingKind::Unknown:
+      c.unknown++;
+      break;
+  }
 }
 
-void Roode::path_tracking(Zone *zone) {
-  int CurrentZoneStatus = NOBODY;
-  int AllZonesCurrentStatus = 0;
-  int AnEventHasOccured = 0;
-  uint32_t now = millis();
-
-  // Timeout check: reset state if no activity for too long
-  // This prevents stuck states when someone enters halfway and turns back
-  if (path_track_filling_size_ > 1 && path_tracking_timeout_ms_ > 0) {
-    if ((now - last_state_change_time_) > path_tracking_timeout_ms_) {
-      ESP_LOGW(TAG, "Path tracking timeout after %lu ms - resetting state (incomplete crossing)",
-               now - last_state_change_time_);
-      if (entry_exit_event_sensor != nullptr) {
-        entry_exit_event_sensor->publish_state("Timeout");
-      }
-      resetPathTracking();
-      return;
-    }
-  }
-
-  // PathTrack algorithm
-  if (zone->getMinDistance() < zone->threshold->max && zone->getMinDistance() > zone->threshold->min) {
-    // Someone is in the sensing area
-    CurrentZoneStatus = SOMEONE;
-    if (presence_sensor != nullptr) {
-      presence_sensor->publish_state(true);
-    }
-  }
-
-  // left zone
-  if (zone == (this->invert_direction_ ? this->exit : this->entry)) {
-    if (CurrentZoneStatus != left_previous_status_) {
-      // event in left zone has occured
-      AnEventHasOccured = 1;
-
-      if (CurrentZoneStatus == SOMEONE) {
-        AllZonesCurrentStatus += 1;
-      }
-      // need to check right zone as well ...
-      if (right_previous_status_ == SOMEONE) {
-        // event in right zone has occured
-        AllZonesCurrentStatus += 2;
-      }
-      // remember for next time
-      left_previous_status_ = CurrentZoneStatus;
-    }
-  }
-  // right zone
-  else {
-    if (CurrentZoneStatus != right_previous_status_) {
-      // event in right zone has occured
-      AnEventHasOccured = 1;
-      if (CurrentZoneStatus == SOMEONE) {
-        AllZonesCurrentStatus += 2;
-      }
-      // need to check left zone as well ...
-      if (left_previous_status_ == SOMEONE) {
-        // event in left zone has occured
-        AllZonesCurrentStatus += 1;
-      }
-      // remember for next time
-      right_previous_status_ = CurrentZoneStatus;
-    }
-  }
-
-  // if an event has occured
-  if (AnEventHasOccured) {
-    last_state_change_time_ = now;  // Update timestamp on state change
-    ESP_LOGD(TAG, "Event has occured, AllZonesCurrentStatus: %d", AllZonesCurrentStatus);
-    if (path_track_filling_size_ < 4) {
-      path_track_filling_size_++;
-    }
-
-    // if nobody anywhere lets check if an exit or entry has happened
-    if ((left_previous_status_ == NOBODY) && (right_previous_status_ == NOBODY)) {
-      ESP_LOGD(TAG, "Nobody anywhere, AllZonesCurrentStatus: %d", AllZonesCurrentStatus);
-      // check exit or entry only if path_track_filling_size_ is 4 (for example 0 1
-      // 3 2) and last event is 0 (nobobdy anywhere)
-      if (path_track_filling_size_ == 4) {
-        // check exit or entry. no need to check path_track_[0] == 0 , it is
-        // always the case
-
-        if ((path_track_[1] == 1) && (path_track_[2] == 3) && (path_track_[3] == 2)) {
-          // This an exit
-          ESP_LOGI("Roode pathTracking", "Exit detected.");
-
-          this->updateCounter(-1);
-          if (entry_exit_event_sensor != nullptr) {
-            entry_exit_event_sensor->publish_state("Exit");
-          }
-        } else if ((path_track_[1] == 2) && (path_track_[2] == 3) && (path_track_[3] == 1)) {
-          // This an entry
-          ESP_LOGI("Roode pathTracking", "Entry detected.");
-          this->updateCounter(1);
-          if (entry_exit_event_sensor != nullptr) {
-            entry_exit_event_sensor->publish_state("Entry");
-          }
-        } else {
-          // Incomplete or invalid sequence - log for debugging
-          ESP_LOGD(TAG, "Invalid path sequence: [%d, %d, %d, %d]",
-                   path_track_[0], path_track_[1], path_track_[2], path_track_[3]);
-        }
-      }
-
-      resetPathTracking();
+void Roode::log_status_summary_(uint32_t now) {
+  if (now - last_status_summary_ms_ < 60000)
+    return;
+  last_status_summary_ms_ = now;
+  bool problems = false;
+  for (auto &c : status_counts_)
+    problems |= (c.no_target || c.invalid || c.unknown);
+  // INFO only if something other than valid readings occurred, otherwise DEBUG
+  for (uint8_t z = 0; z < 2; z++) {
+    const StatusCounts &c = status_counts_[z];
+    const uint8_t last = (z ? exit : entry)->getLastRangeStatus();
+    if (problems) {
+      ESP_LOGI(TAG, "Readings last 60 s zone %u: valid=%lu no_target=%lu invalid=%lu unknown=%lu (last status %u)", z,
+               (unsigned long) c.valid, (unsigned long) c.no_target, (unsigned long) c.invalid,
+               (unsigned long) c.unknown, last);
     } else {
-      // update path_track_
-      // example of path_track_ update
-      // 0
-      // 0 1
-      // 0 1 3
-      // 0 1 3 1
-      // 0 1 3 3
-      // 0 1 3 2 ==> if next is 0 : check if exit
-      path_track_[path_track_filling_size_ - 1] = AllZonesCurrentStatus;
+      ESP_LOGD(TAG, "Readings last 60 s zone %u: valid=%lu (all valid, last status %u)", z, (unsigned long) c.valid,
+               last);
     }
-  }
-  if (presence_sensor != nullptr) {
-    if (CurrentZoneStatus == NOBODY && left_previous_status_ == NOBODY && right_previous_status_ == NOBODY) {
-      // nobody is in the sensing area
-      presence_sensor->publish_state(false);
-    }
+    status_counts_[z] = StatusCounts{};
   }
 }
+
+void Roode::path_tracking(Zone *zone, ReadingKind kind) {
+  ZoneReading reading;
+  reading.kind = kind;
+  reading.distance = zone->getDistance();
+  reading.occupied = zone->isOccupied();
+  reading.min = zone->threshold->min;
+
+  TrackResult r = tracker_.update(zone->id, reading, millis());
+
+  if (r.timeout) {
+    ESP_LOGW(TAG, "No zone change for %lu ms during a crossing (sequence kept)", (unsigned long) tracker_.get_timeout());
+    if (entry_exit_event_sensor != nullptr) {
+      entry_exit_event_sensor->publish_state("Timeout");
+    }
+  }
+
+  if (reading.occupied && presence_sensor != nullptr) {
+    presence_sensor->publish_state(true);
+  }
+
+  if (r.status_changed) {
+    ESP_LOGD(TAG, "Event has occured, AllZonesCurrentStatus: %d", r.all_zones_status);
+  }
+
+  if (r.event_finished) {
+    if (r.crossing == Crossing::Exit) {
+      ESP_LOGI("Roode pathTracking", "Exit detected.");
+      this->updateCounter(-1);
+      if (entry_exit_event_sensor != nullptr) {
+        entry_exit_event_sensor->publish_state("Exit");
+      }
+    } else if (r.crossing == Crossing::Entry) {
+      ESP_LOGI("Roode pathTracking", "Entry detected.");
+      this->updateCounter(1);
+      if (entry_exit_event_sensor != nullptr) {
+        entry_exit_event_sensor->publish_state("Entry");
+      }
+    }
+    char buf[256];
+    PathTracker::format(tracker_.last_event(), buf, sizeof(buf));
+    ESP_LOGI(TAG, "Event: %s", buf);
+    if (event_diagnostics_sensor != nullptr) {
+      event_diagnostics_sensor->publish_state(buf);
+    }
+  }
+
+  if (presence_sensor != nullptr && !reading.occupied && !tracker_.anyone()) {
+    presence_sensor->publish_state(false);
+  }
+}
+
 void Roode::updateCounter(int delta) {
   if (this->people_counter == nullptr) {
     return;

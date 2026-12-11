@@ -97,8 +97,8 @@ CONFIG_SCHEMA = cv.Schema(
                 cv.Optional(CONF_EXIT_ZONE, default={}): ZONE_SCHEMA,
             }
         ),
-        # Path tracking timeout: resets state machine if no activity within this period
-        # Prevents stuck states when someone enters halfway and turns back
+        # Path tracking timeout: reports "Timeout" if a crossing shows no zone change within this period.
+        # Since 1.6.1 it only reports and does not reset the crossing. 0s disables it.
         cv.Optional(CONF_PATH_TRACKING_TIMEOUT, default="3s"): cv.positive_time_period_milliseconds,
         # Adaptive threshold: continuously adjusts idle baseline to handle environmental drift
         cv.Optional(CONF_ADAPTIVE_THRESHOLD, default={}): ADAPTIVE_THRESHOLD_SCHEMA,

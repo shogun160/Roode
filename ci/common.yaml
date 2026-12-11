@@ -81,3 +81,6 @@ text_sensor:
   - platform: roode
     entry_exit_event:
       name: $friendly_name last direction
+  - platform: roode
+    event_diagnostics:
+      name: $friendly_name event diagnostics

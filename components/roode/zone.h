@@ -6,6 +6,7 @@
 #include "esphome/core/optional.h"
 #include "../vl53l1x/vl53l1x.h"
 #include "orientation.h"
+#include "path_tracker.h"
 
 using TofSensor = esphome::vl53l1x::VL53L1X;
 using esphome::vl53l1x::ROI;
@@ -31,7 +32,9 @@ class Zone {
  public:
   explicit Zone(uint8_t id) : id{id} {};
   void dump_config() const;
-  VL53L1_Error readDistance(TofSensor *distanceSensor);
+  /** Reads one distance and classifies it (see classify_range_status). */
+  ReadingKind readDistance(TofSensor *distanceSensor);
+  uint8_t getLastRangeStatus() const { return last_range_status; }
   void reset_roi(uint8_t default_center);
   void calibrateThreshold(TofSensor *distanceSensor, int number_attempts);
   void roi_calibration(uint16_t entry_threshold, uint16_t exit_threshold, Orientation orientation);
@@ -41,7 +44,7 @@ class Zone {
   ROI *roi = new ROI();
   ROI *roi_override = new ROI();
   Threshold *threshold = new Threshold();
-  void set_max_samples(uint8_t max) { max_samples = max; };
+  void set_max_samples(uint8_t max) { sample_window.set_max_samples(max); };
 
   // Adaptive threshold methods
   void updateAdaptiveThreshold(float alpha);
@@ -51,10 +54,9 @@ class Zone {
   int getOptimizedValues(int *values, int sum, int size);
   VL53L1_Error last_sensor_status = VL53L1_ERROR_NONE;
   VL53L1_Error sensor_status = VL53L1_ERROR_NONE;
-  uint16_t last_distance;
-  uint16_t min_distance;
-  std::vector<uint16_t> samples;
-  uint8_t max_samples;
+  uint16_t last_distance{0};
+  uint8_t last_range_status{255};
+  ZoneSamples sample_window;
 };
 }  // namespace roode
 }  // namespace esphome

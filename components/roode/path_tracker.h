@@ -1,0 +1,375 @@
+#pragma once
+// Pure counting logic without ESPHome dependencies, so it can be unit-tested on a host
+// (see tests/). Roode feeds every zone reading into PathTracker::update().
+#include <cstdint>
+#include <cstdio>
+#include <vector>
+#include <algorithm>
+
+namespace esphome {
+namespace roode {
+
+/** How a single VL53L1X reading is used. */
+enum class ReadingKind : uint8_t {
+  Valid,     // distance can be used
+  NoTarget,  // sensor saw nothing (signal too weak / beyond range): zone is empty
+  Invalid,   // measurement failed (sigma, wrap, min range, hardware, I2C): ignore it
+  Unknown,   // undocumented range status: distance is used, but counted separately
+};
+
+static const uint16_t FAR_DISTANCE = 0xFFFF;
+
+/**
+ * Maps the range status of VL53L1X_GetResult() (ULD, already translated by status_rtn[])
+ * to how Roode uses the reading.
+ */
+inline ReadingKind classify_range_status(uint8_t status) {
+  switch (status) {
+    case 0:  // RangeValid
+    case 6:  // RangeValidNoWrapCheck: first range after StartRanging, which Roode calls for every read
+      return ReadingKind::Valid;
+    case 2:  // SignalFail: return signal too weak, i.e. no target
+    case 4:  // PhaseOutOfLimit: target beyond the valid range
+      return ReadingKind::NoTarget;
+    case 1:  // SigmaFail: distance too uncertain
+    case 3:  // MinRangeFail
+    case 5:  // HardwareFail
+    case 7:  // WrapTargetFail
+      return ReadingKind::Invalid;
+    default:
+      return ReadingKind::Unknown;
+  }
+}
+
+/**
+ * Sample window of one zone. Before, a failed read simply kept the old samples, so a zone could stay
+ * "occupied" on stale values. Now:
+ *  - Valid/Unknown: the distance is added.
+ *  - NoTarget: a far value is added, so the zone reads as empty.
+ *  - Invalid: nothing is added (the previous state holds); after max_invalid_in_row invalid reads in a row
+ *    the window is cleared, so the zone cannot stay occupied on stale values.
+ */
+class ZoneSamples {
+ public:
+  explicit ZoneSamples(uint8_t max_samples = 2, uint8_t max_invalid_in_row = 3)
+      : max_samples_(max_samples ? max_samples : 1), max_invalid_in_row_(max_invalid_in_row) {}
+
+  void set_max_samples(uint8_t max) { max_samples_ = max ? max : 1; trim_(); }
+
+  void add(ReadingKind kind, uint16_t distance) {
+    switch (kind) {
+      case ReadingKind::Valid:
+      case ReadingKind::Unknown:
+        invalid_in_row_ = 0;
+        push_(distance);
+        break;
+      case ReadingKind::NoTarget:
+        invalid_in_row_ = 0;
+        push_(FAR_DISTANCE);
+        break;
+      case ReadingKind::Invalid:
+        if (++invalid_in_row_ >= max_invalid_in_row_) {
+          samples_.clear();
+          push_(FAR_DISTANCE);
+          invalid_in_row_ = 0;
+        }
+        break;
+    }
+  }
+
+  /** Smallest distance in the window, FAR_DISTANCE when empty. */
+  uint16_t min_distance() const {
+    if (samples_.empty())
+      return FAR_DISTANCE;
+    return *std::min_element(samples_.begin(), samples_.end());
+  }
+
+  bool occupied(uint16_t min, uint16_t max) const {
+    uint16_t d = min_distance();
+    return d < max && d > min;
+  }
+
+ protected:
+  void push_(uint16_t d) {
+    samples_.insert(samples_.begin(), d);
+    trim_();
+  }
+  void trim_() {
+    while (samples_.size() > max_samples_)
+      samples_.pop_back();
+  }
+  std::vector<uint16_t> samples_;
+  uint8_t max_samples_;
+  uint8_t max_invalid_in_row_;
+  uint8_t invalid_in_row_{0};
+};
+
+enum class Crossing : uint8_t {
+  None,       // no event finished
+  Entry,      // counted +1
+  Exit,       // counted -1
+  Invalid,    // full sequence, but neither entry nor exit (e.g. turned back)
+  Discarded,  // too short to be a crossing (e.g. only one zone, or the door edge)
+};
+
+inline const char *crossing_name(Crossing c) {
+  switch (c) {
+    case Crossing::Entry:
+      return "Entry";
+    case Crossing::Exit:
+      return "Exit";
+    case Crossing::Invalid:
+      return "Invalid";
+    case Crossing::Discarded:
+      return "Discarded";
+    default:
+      return "None";
+  }
+}
+
+/** One reading as seen by the tracker. */
+struct ZoneReading {
+  ReadingKind kind{ReadingKind::Valid};
+  uint16_t distance{FAR_DISTANCE};  // only meaningful for Valid/Unknown
+  bool occupied{false};             // zone state after this reading
+  uint16_t min{0};                  // current thresholds of the zone, for the below-min count
+};
+
+struct ZoneDiag {
+  uint16_t reads{0};
+  uint16_t valid{0};
+  uint16_t no_target{0};
+  uint16_t invalid{0};
+  uint16_t unknown{0};
+  uint16_t below_min{0};
+  uint16_t min_distance{FAR_DISTANCE};      // smallest usable distance during the event
+  uint16_t pre_min_distance{FAR_DISTANCE};  // smallest usable distance shortly before the event
+};
+
+struct EventDiag {
+  static const uint8_t MAX_SEQ = 12;
+  uint32_t start_ms{0};
+  uint32_t end_ms{0};
+  uint8_t seq[MAX_SEQ]{};
+  uint8_t seq_len{0};
+  bool seq_overflow{false};
+  bool timed_out{false};
+  Crossing result{Crossing::None};
+  ZoneDiag zone[2];
+};
+
+struct TrackResult {
+  Crossing crossing{Crossing::None};  // set when an event finished
+  bool timeout{false};                // the timeout was reached during this update (once per event)
+  bool event_finished{false};         // last_event() holds the finished event
+  bool status_changed{false};         // a zone changed between empty and occupied
+  uint8_t all_zones_status{0};        // bit 1: left zone, bit 2: right zone (only valid if status_changed)
+};
+
+/**
+ * Path tracking as in Roode 1.5/1.6, plus:
+ *  - the timeout only reports (TrackResult::timeout) and never resets the running sequence,
+ *  - per-event diagnostics (EventDiag).
+ * Zone ids: 0 = entry zone, 1 = exit zone. The "left" zone is the entry zone unless inverted.
+ */
+class PathTracker {
+ public:
+  static const uint32_t PRE_WINDOW_MS = 1500;
+
+  void set_timeout(uint32_t ms) { timeout_ms_ = ms; }
+  uint32_t get_timeout() const { return timeout_ms_; }
+  void set_invert(bool invert) { invert_ = invert; }
+
+  /** True while a sequence is running (at least one zone was occupied since the last reset). */
+  bool in_event() const { return filling_ > 1; }
+  bool anyone() const { return left_prev_ || right_prev_; }
+  const EventDiag &last_event() const { return last_; }
+
+  TrackResult update(uint8_t zone_id, const ZoneReading &r, uint32_t now) {
+    TrackResult res;
+    const uint8_t z = zone_id ? 1 : 0;
+
+    remember_pre_(z, r, now);
+
+    // Timeout: report once, keep the sequence (resetting here miscounted people who stood still).
+    if (filling_ > 1 && timeout_ms_ > 0 && !timeout_reported_ && (now - last_change_) > timeout_ms_) {
+      timeout_reported_ = true;
+      cur_.timed_out = true;
+      res.timeout = true;
+    }
+
+    const bool left = (z == (invert_ ? 1 : 0));
+    const int current = r.occupied ? 1 : 0;
+    int all = 0;
+    bool event = false;
+    if (left) {
+      if (current != left_prev_) {
+        event = true;
+        if (current)
+          all += 1;
+        if (right_prev_)
+          all += 2;
+        left_prev_ = current;
+      }
+    } else {
+      if (current != right_prev_) {
+        event = true;
+        if (current)
+          all += 2;
+        if (left_prev_)
+          all += 1;
+        right_prev_ = current;
+      }
+    }
+
+    if (event && filling_ == 1) {
+      start_event_(now);
+    }
+    if (filling_ > 1 || event) {
+      count_(cur_.zone[z], r);
+    }
+
+    if (event) {
+      res.status_changed = true;
+      res.all_zones_status = all;
+      last_change_ = now;
+      timeout_reported_ = false;
+      push_seq_(all);
+      if (filling_ < 4)
+        filling_++;
+
+      if (!left_prev_ && !right_prev_) {
+        Crossing c = Crossing::Discarded;
+        if (filling_ == 4) {
+          if (path_[1] == 1 && path_[2] == 3 && path_[3] == 2)
+            c = Crossing::Exit;
+          else if (path_[1] == 2 && path_[2] == 3 && path_[3] == 1)
+            c = Crossing::Entry;
+          else
+            c = Crossing::Invalid;
+        }
+        cur_.result = c;
+        cur_.end_ms = now;
+        last_ = cur_;
+        res.crossing = c;
+        res.event_finished = true;
+        reset_();
+      } else {
+        path_[filling_ - 1] = all;
+      }
+    }
+    return res;
+  }
+
+  /** Human readable, one line, < 256 chars (Home Assistant state limit). */
+  static size_t format(const EventDiag &e, char *buf, size_t len) {
+    int n = snprintf(buf, len, "%s %lums seq=", crossing_name(e.result), (unsigned long) (e.end_ms - e.start_ms));
+    for (uint8_t i = 0; i < e.seq_len && n > 0 && (size_t) n < len; i++)
+      n += snprintf(buf + n, len - n, i ? ",%u" : "%u", e.seq[i]);
+    if (e.seq_overflow && n > 0 && (size_t) n < len)
+      n += snprintf(buf + n, len - n, ",…");
+    if (e.timed_out && n > 0 && (size_t) n < len)
+      n += snprintf(buf + n, len - n, " timeout");
+    for (uint8_t z = 0; z < 2 && n > 0 && (size_t) n < len; z++) {
+      const ZoneDiag &d = e.zone[z];
+      n += snprintf(buf + n, len - n, " | z%u min=", z);
+      n += fmt_dist_(buf + n, len - n, d.min_distance);
+      n += snprintf(buf + n, len - n, " pre=");
+      n += fmt_dist_(buf + n, len - n, d.pre_min_distance);
+      n += snprintf(buf + n, len - n, " n=%u lo=%u nt=%u err=%u", d.reads, d.below_min, d.no_target, d.invalid);
+      if (d.unknown)
+        n += snprintf(buf + n, len - n, " unk=%u", d.unknown);
+    }
+    return n < 0 ? 0 : ((size_t) n >= len ? len - 1 : (size_t) n);
+  }
+
+ protected:
+  struct Pre {
+    uint32_t ms;
+    uint16_t d;
+  };
+  static const uint8_t PRE_SIZE = 8;
+
+  static int fmt_dist_(char *buf, size_t len, uint16_t d) {
+    if (len == 0)
+      return 0;
+    return d == FAR_DISTANCE ? snprintf(buf, len, "-") : snprintf(buf, len, "%u", d);
+  }
+
+  void remember_pre_(uint8_t z, const ZoneReading &r, uint32_t now) {
+    if (r.kind != ReadingKind::Valid && r.kind != ReadingKind::Unknown)
+      return;
+    pre_[z][pre_pos_[z]] = {now, r.distance};
+    pre_pos_[z] = (pre_pos_[z] + 1) % PRE_SIZE;
+    if (pre_count_[z] < PRE_SIZE)
+      pre_count_[z]++;
+  }
+
+  void start_event_(uint32_t now) {
+    cur_ = EventDiag{};
+    cur_.start_ms = now;
+    for (uint8_t z = 0; z < 2; z++) {
+      for (uint8_t i = 0; i < pre_count_[z]; i++) {
+        const Pre &p = pre_[z][i];
+        if (now - p.ms <= PRE_WINDOW_MS && p.d < cur_.zone[z].pre_min_distance)
+          cur_.zone[z].pre_min_distance = p.d;
+      }
+    }
+  }
+
+  static void count_(ZoneDiag &d, const ZoneReading &r) {
+    d.reads++;
+    switch (r.kind) {
+      case ReadingKind::Valid:
+        d.valid++;
+        break;
+      case ReadingKind::NoTarget:
+        d.no_target++;
+        break;
+      case ReadingKind::Invalid:
+        d.invalid++;
+        break;
+      case ReadingKind::Unknown:
+        d.unknown++;
+        break;
+    }
+    if (r.kind == ReadingKind::Valid || r.kind == ReadingKind::Unknown) {
+      if (r.distance < d.min_distance)
+        d.min_distance = r.distance;
+      if (r.distance <= r.min)
+        d.below_min++;
+    }
+  }
+
+  void push_seq_(int all) {
+    if (cur_.seq_len < EventDiag::MAX_SEQ)
+      cur_.seq[cur_.seq_len++] = (uint8_t) all;
+    else
+      cur_.seq_overflow = true;
+  }
+
+  void reset_() {
+    path_[0] = path_[1] = path_[2] = path_[3] = 0;
+    filling_ = 1;
+    left_prev_ = 0;
+    right_prev_ = 0;
+    timeout_reported_ = false;
+  }
+
+  bool invert_{false};
+  uint32_t timeout_ms_{3000};
+  int path_[4]{0, 0, 0, 0};
+  int filling_{1};
+  int left_prev_{0};
+  int right_prev_{0};
+  uint32_t last_change_{0};
+  bool timeout_reported_{false};
+  EventDiag cur_{};
+  EventDiag last_{};
+  Pre pre_[2][PRE_SIZE]{};
+  uint8_t pre_pos_[2]{0, 0};
+  uint8_t pre_count_[2]{0, 0};
+};
+
+}  // namespace roode
+}  // namespace esphome
