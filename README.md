@@ -120,6 +120,10 @@ vl53l1x:
 
 # Roode people counting algorithm
 roode:
+  # How often the distance sensors (distance_entry/distance_exit) are published.
+  # Counting is not affected, it runs on every loop. Default: 1s
+  update_interval: 1s
+
   # Smooth out measurements by using the minimum distance from this number of readings
   sampling: 2
 

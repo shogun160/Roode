@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- **Distance sensors stay `unknown` on ESPHome ≥ 2026.5.0**: `Roode` is a `PollingComponent` but used `cv.COMPONENT_SCHEMA`, so no update interval was ever set. Up to ESPHome 2026.4 the default constructor meant "update on every loop"; since 2026.5.0 ([esphome#15832](https://github.com/esphome/esphome/pull/15832)) it means "never", so `update()` and with it `distance_entry`/`distance_exit` stopped publishing. The `roode` block now uses `cv.polling_component_schema("1s")` and accepts `update_interval` (default `1s`). Counting is unaffected, it runs in `loop()`.
+
 ## 1.6.0
 
 ### New Features

@@ -103,7 +103,7 @@ CONFIG_SCHEMA = cv.Schema(
         # Adaptive threshold: continuously adjusts idle baseline to handle environmental drift
         cv.Optional(CONF_ADAPTIVE_THRESHOLD, default={}): ADAPTIVE_THRESHOLD_SCHEMA,
     }
-).extend(cv.COMPONENT_SCHEMA)
+).extend(cv.polling_component_schema("1s"))
 
 
 async def to_code(config: Dict):
