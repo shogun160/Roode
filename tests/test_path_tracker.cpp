@@ -401,6 +401,25 @@ static void test_differential() {
   CHECK(mismatches == 0);
 }
 
+static void test_calibration_helpers() {
+  std::puts("calibration: no division by zero, status histogram");
+  CHECK(percent_of(250, 0) == 0);  // idle 0 must not crash (1.6.1 boot crash suspect)
+  CHECK(percent_of(250, 2288) == 10);
+  CHECK(percent_of(750, 2288) == 32);
+  RangeStatusHistogram h;
+  char buf[96];
+  h.format(buf, sizeof(buf));
+  CHECK(std::string(buf).empty());
+  for (int i = 0; i < 18; i++) h.add(0);
+  h.add(6);
+  h.add(6);
+  h.add(255);
+  h.format(buf, sizeof(buf));
+  std::printf("    hist: %s\n", buf);
+  CHECK(std::string(buf) == "0:18 6:2 other:1");
+  CHECK(h.total() == 21);
+}
+
 int main() {
   test_entry_and_exit();
   test_inverted();
@@ -414,6 +433,7 @@ int main() {
   test_missed_exit_from_log();
   test_format();
   test_differential();
+  test_calibration_helpers();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

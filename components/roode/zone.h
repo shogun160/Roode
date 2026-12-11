@@ -17,7 +17,7 @@ namespace esphome {
 namespace roode {
 struct Threshold {
   /** Automatically determined idling distance (average of several measurements) */
-  uint16_t idle;
+  uint16_t idle{0};
   uint16_t min;
   optional<uint8_t> min_percentage{};
   uint16_t max;
@@ -55,6 +55,8 @@ class Zone {
   VL53L1_Error last_sensor_status = VL53L1_ERROR_NONE;
   VL53L1_Error sensor_status = VL53L1_ERROR_NONE;
   uint16_t last_distance{0};
+  /** Distance of the last successful read, whatever its range status (used for calibration, as in 1.6.0) */
+  uint16_t last_raw_distance{0};
   uint8_t last_range_status{255};
   ZoneSamples sample_window;
 };

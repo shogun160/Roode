@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.2
+
+### Fixes
+
+- **Boot crash with 1.6.1 (suspected cause)**: the calibration took only readings with a valid range status. Without any valid reading the idle distance stayed 0, and the log lines of the calibration and `dump_config()` divide by it (`min * 100 / idle`), which crashes the ESP8266. The calibration again uses every measured distance as in 1.6.0, and all percentage calculations are guarded against idle 0. Not confirmed on the device (no serial log of the crash).
+- **Calibration logs the range status codes** per zone (`code:count`), so it shows which status the sensor actually reports.
+- Memory leak in the calibration (array never freed) fixed.
+
 ## 1.6.1
 
 ### Fixes
