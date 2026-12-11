@@ -7,8 +7,8 @@ void Zone::dump_config() const {
   ESP_LOGCONFIG(TAG, "   %s", id == 0U ? "Entry" : "Exit");
   ESP_LOGCONFIG(TAG, "     ROI: { width: %d, height: %d, center: %d }", roi->width, roi->height, roi->center);
   ESP_LOGCONFIG(TAG, "     Threshold: { min: %dmm (%d%%), max: %dmm (%d%%), idle: %dmm }", threshold->min,
-                threshold->min_percentage.value_or((threshold->min * 100) / threshold->idle), threshold->max,
-                threshold->max_percentage.value_or((threshold->max * 100) / threshold->idle), threshold->idle);
+                threshold->min_percentage.value_or(percent_of(threshold->min, threshold->idle)), threshold->max,
+                threshold->max_percentage.value_or(percent_of(threshold->max, threshold->idle)), threshold->idle);
 }
 
 ReadingKind Zone::readDistance(TofSensor *distanceSensor) {
@@ -23,6 +23,7 @@ ReadingKind Zone::readDistance(TofSensor *distanceSensor) {
     return ReadingKind::Invalid;
   }
 
+  last_raw_distance = result.value();
   ReadingKind kind = classify_range_status(range_status);
   if (kind == ReadingKind::Valid || kind == ReadingKind::Unknown) {
     last_distance = result.value();
@@ -47,12 +48,20 @@ void Zone::calibrateThreshold(TofSensor *distanceSensor, int number_attempts) {
   ESP_LOGD(CALIBRATION, "Beginning. zoneId: %d", id);
   int *zone_distances = new int[number_attempts];
   int sum = 0;
+  RangeStatusHistogram statuses;
   for (int i = 0; i < number_attempts; i++) {
     this->readDistance(distanceSensor);
-    zone_distances[i] = this->getDistance();
+    statuses.add(this->last_range_status);
+    // As in 1.6.0: every measured distance counts, whatever its range status. Filtering here can leave
+    // idle at 0 when the sensor reports no valid status at all.
+    zone_distances[i] = this->last_raw_distance;
     sum += zone_distances[i];
   };
   threshold->idle = this->getOptimizedValues(zone_distances, sum, number_attempts);
+  delete[] zone_distances;
+  char hist[96];
+  statuses.format(hist, sizeof(hist));
+  ESP_LOGI(CALIBRATION, "Range status codes during calibration, zone %d (code:count): %s", id, hist);
 
   if (threshold->max_percentage.has_value()) {
     threshold->max = (threshold->idle * threshold->max_percentage.value()) / 100;
@@ -62,8 +71,8 @@ void Zone::calibrateThreshold(TofSensor *distanceSensor, int number_attempts) {
   }
   ESP_LOGI(CALIBRATION, "Calibrated threshold for zone. zoneId: %d, idle: %d, min: %d (%d%%), max: %d (%d%%)", id,
            threshold->idle, threshold->min,
-           threshold->min_percentage.value_or((threshold->min * 100) / threshold->idle), threshold->max,
-           threshold->max_percentage.value_or((threshold->max * 100) / threshold->idle));
+           threshold->min_percentage.value_or(percent_of(threshold->min, threshold->idle)), threshold->max,
+           threshold->max_percentage.value_or(percent_of(threshold->max, threshold->idle)));
 }
 
 void Zone::roi_calibration(uint16_t entry_threshold, uint16_t exit_threshold, Orientation orientation) {

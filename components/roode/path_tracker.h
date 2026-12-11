@@ -9,6 +9,40 @@
 namespace esphome {
 namespace roode {
 
+/** Percentage of value relative to idle; 0 if idle is 0 (avoids an integer division by zero, which crashes). */
+inline unsigned percent_of(unsigned value, unsigned idle) { return idle ? (value * 100U) / idle : 0U; }
+
+/** Counts raw range status codes, e.g. during calibration. 255 = no status (read failed). */
+struct RangeStatusHistogram {
+  uint16_t counts[16]{};
+  uint16_t other{0};
+  void add(uint8_t status) {
+    if (status < 16)
+      counts[status]++;
+    else
+      other++;
+  }
+  uint16_t total() const {
+    uint16_t t = other;
+    for (auto c : counts)
+      t += c;
+    return t;
+  }
+  /** "0:18 6:2 255:0" style, only codes that occurred. */
+  size_t format(char *buf, size_t len) const {
+    if (len == 0)
+      return 0;
+    buf[0] = 0;
+    int n = 0;
+    for (uint8_t i = 0; i < 16 && n >= 0 && (size_t) n < len; i++)
+      if (counts[i])
+        n += snprintf(buf + n, len - n, n ? " %u:%u" : "%u:%u", i, counts[i]);
+    if (other && n >= 0 && (size_t) n < len)
+      n += snprintf(buf + n, len - n, n ? " other:%u" : "other:%u", other);
+    return n < 0 ? 0 : ((size_t) n >= len ? len - 1 : (size_t) n);
+  }
+};
+
 /** How a single VL53L1X reading is used. */
 enum class ReadingKind : uint8_t {
   Valid,     // distance can be used
