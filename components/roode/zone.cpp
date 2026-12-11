@@ -25,7 +25,7 @@ ReadingKind Zone::readDistance(TofSensor *distanceSensor) {
 
   last_raw_distance = result.value();
   ReadingKind kind = classify_range_status(range_status);
-  if (kind == ReadingKind::Valid || kind == ReadingKind::Unknown) {
+  if (kind == ReadingKind::Valid || kind == ReadingKind::Flagged) {
     last_distance = result.value();
   }
   sample_window.add(kind, result.value());

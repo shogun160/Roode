@@ -55,7 +55,7 @@ void Roode::update() {
 
 void Roode::loop() {
   ReadingKind kind = this->current_zone->readDistance(distanceSensor);
-  count_reading_(this->current_zone->id, kind);
+  count_reading_(this->current_zone->id, this->current_zone->getLastRangeStatus());
   path_tracking(this->current_zone, kind);
   handle_sensor_status();
   log_status_summary_(millis());
@@ -87,44 +87,26 @@ bool Roode::handle_sensor_status() {
   return check_status;
 }
 
-void Roode::count_reading_(uint8_t zone_id, ReadingKind kind) {
-  StatusCounts &c = status_counts_[zone_id ? 1 : 0];
-  switch (kind) {
-    case ReadingKind::Valid:
-      c.valid++;
-      break;
-    case ReadingKind::NoTarget:
-      c.no_target++;
-      break;
-    case ReadingKind::Invalid:
-      c.invalid++;
-      break;
-    case ReadingKind::Unknown:
-      c.unknown++;
-      break;
-  }
+void Roode::count_reading_(uint8_t zone_id, uint8_t range_status) {
+  status_counts_[zone_id ? 1 : 0].add(range_status);
 }
 
 void Roode::log_status_summary_(uint32_t now) {
   if (now - last_status_summary_ms_ < 60000)
     return;
   last_status_summary_ms_ = now;
-  bool problems = false;
-  for (auto &c : status_counts_)
-    problems |= (c.no_target || c.invalid || c.unknown);
-  // INFO only if something other than valid readings occurred, otherwise DEBUG
   for (uint8_t z = 0; z < 2; z++) {
-    const StatusCounts &c = status_counts_[z];
-    const uint8_t last = (z ? exit : entry)->getLastRangeStatus();
-    if (problems) {
-      ESP_LOGI(TAG, "Readings last 60 s zone %u: valid=%lu no_target=%lu invalid=%lu unknown=%lu (last status %u)", z,
-               (unsigned long) c.valid, (unsigned long) c.no_target, (unsigned long) c.invalid,
-               (unsigned long) c.unknown, last);
+    RangeStatusHistogram &h = status_counts_[z];
+    // INFO if any code other than 0/6 (valid) occurred, otherwise DEBUG
+    bool only_valid = (h.counts[0] + h.counts[6]) == h.total();
+    char buf[96];
+    h.format(buf, sizeof(buf));
+    if (only_valid) {
+      ESP_LOGD(TAG, "Range status last 60 s zone %u (code:count): %s", z, buf);
     } else {
-      ESP_LOGD(TAG, "Readings last 60 s zone %u: valid=%lu (all valid, last status %u)", z, (unsigned long) c.valid,
-               last);
+      ESP_LOGI(TAG, "Range status last 60 s zone %u (code:count): %s", z, buf);
     }
-    status_counts_[z] = StatusCounts{};
+    h = RangeStatusHistogram{};
   }
 }
 

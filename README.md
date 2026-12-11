@@ -287,11 +287,10 @@ When the timeout is reached:
 
 Every reading is taken together with the sensor's range status (`VL53L1X_GetResult`):
 - valid (0, 6): the distance is used
-- no target (2 signal fail, 4 out of range): the zone counts as empty
-- failed (1 sigma, 3 min range, 5 hardware, 7 wrap, I2C errors): the reading is ignored and the zone keeps its state; after 3 failed readings in a row the zone counts as empty, so it cannot stay "occupied" on stale values
-- other codes: the distance is used, as before, and counted as "unknown"
+- hardware fail (5) and I2C errors: the reading is ignored and the zone keeps its state; after 3 failed readings in a row the zone counts as empty, so it cannot stay "occupied" on stale values
+- every other code (1 sigma, 2 signal, 3 min range, 4 phase, 7 wrap, undocumented): the distance is used as in 1.6.0 and counted as flagged. In practice a zone can report signal fail (2) for nearly every reading, including people, while the distances are fine.
 
-Every 60 s the log shows the counts per zone (INFO if anything else than valid readings occurred).
+Every 60 s the log shows the range status codes per zone (`code:count`, INFO if anything else than 0/6 occurred).
 
 #### Event diagnostics
 
@@ -303,7 +302,7 @@ Entry 1045ms seq=2,3,1,0 | z0 min=450 pre=2300 n=10 lo=0 nt=0 err=0 | z1 min=480
 
 - result: `Entry`, `Exit`, `Invalid` (complete, but e.g. turned back) or `Discarded` (too short, e.g. only one zone)
 - duration and the zone sequence (1 = zone 0, 2 = zone 1, 3 = both, 0 = empty), `timeout` if it was reached
-- per zone: smallest distance during the event, smallest distance in the 1.5 s before it (`pre`), readings (`n`), readings at or below `min` (`lo`), no-target (`nt`) and failed readings (`err`)
+- per zone: smallest distance during the event, smallest distance in the 1.5 s before it (`pre`), readings (`n`), readings at or below `min` (`lo`), no-target (`nt`), failed (`err`) and flagged readings (`flag`, only shown if > 0)
 
 This shows why a crossing was missed, for example a head outside the detection window or a door covering a zone.
 
