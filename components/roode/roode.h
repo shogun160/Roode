@@ -10,6 +10,7 @@
 #include "../vl53l1x/vl53l1x.h"
 #include "orientation.h"
 #include "zone.h"
+#include "path_tracker.h"
 
 using namespace esphome::vl53l1x;
 using TofSensor = esphome::vl53l1x::VL53L1X;
@@ -18,7 +19,7 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.6.0"
+#define VERSION "1.6.1"
 static const char *const TAG = "Roode";
 static const char *const SETUP = "Setup";
 static const char *const CALIBRATION = "Sensor Calibration";
@@ -63,7 +64,10 @@ class Roode : public PollingComponent {
 
   TofSensor *get_tof_sensor() { return this->distanceSensor; }
   void set_tof_sensor(TofSensor *sensor) { this->distanceSensor = sensor; }
-  void set_invert_direction(bool dir) { invert_direction_ = dir; }
+  void set_invert_direction(bool dir) {
+    invert_direction_ = dir;
+    tracker_.set_invert(dir);
+  }
   void set_orientation(Orientation val) { orientation_ = val; }
   void set_sampling_size(uint8_t size) {
     samples = size;
@@ -97,12 +101,13 @@ class Roode : public PollingComponent {
   void set_entry_exit_event_text_sensor(text_sensor::TextSensor *entry_exit_event_sensor_) {
     entry_exit_event_sensor = entry_exit_event_sensor_;
   }
+  void set_event_diagnostics_text_sensor(text_sensor::TextSensor *sensor) { event_diagnostics_sensor = sensor; }
   void recalibration();
   Zone *entry = new Zone(0);
   Zone *exit = new Zone(1);
 
   // Configuration setters for new features
-  void set_path_tracking_timeout(uint32_t timeout_ms) { path_tracking_timeout_ms_ = timeout_ms; }
+  void set_path_tracking_timeout(uint32_t timeout_ms) { tracker_.set_timeout(timeout_ms); }
   void set_adaptive_threshold_enabled(bool enabled) { adaptive_threshold_enabled_ = enabled; }
   void set_adaptive_threshold_update_interval(uint32_t interval_ms) { adaptive_threshold_interval_ms_ = interval_ms; }
   void set_adaptive_threshold_alpha(float alpha) { adaptive_threshold_alpha_ = alpha; }
@@ -124,11 +129,12 @@ class Roode : public PollingComponent {
   sensor::Sensor *status_sensor;
   binary_sensor::BinarySensor *presence_sensor;
   text_sensor::TextSensor *version_sensor;
-  text_sensor::TextSensor *entry_exit_event_sensor;
+  text_sensor::TextSensor *entry_exit_event_sensor{nullptr};
+  text_sensor::TextSensor *event_diagnostics_sensor{nullptr};
 
   VL53L1_Error last_sensor_status = VL53L1_ERROR_NONE;
   VL53L1_Error sensor_status = VL53L1_ERROR_NONE;
-  void path_tracking(Zone *zone);
+  void path_tracking(Zone *zone, ReadingKind kind);
   bool handle_sensor_status();
   void calibrateDistance();
   void calibrate_zones();
@@ -144,16 +150,18 @@ class Roode : public PollingComponent {
   int medium_long_distance_threshold = 2700;
   int long_distance_threshold = 3400;
 
-  // Path tracking state (moved from static variables for better encapsulation)
-  int path_track_[4] = {0, 0, 0, 0};
-  int path_track_filling_size_ = 1;
-  int left_previous_status_ = NOBODY;
-  int right_previous_status_ = NOBODY;
-  uint32_t last_state_change_time_ = 0;
+  // Path tracking: pure logic in path_tracker.h (unit-tested on the host, see tests/).
+  // The timeout only reports "Timeout"; it no longer resets the running sequence.
+  PathTracker tracker_;
 
-  // Timeout configuration: resets path tracking if no state change within timeout
-  // Prevents stuck states when someone enters halfway and turns back
-  uint32_t path_tracking_timeout_ms_ = 3000;  // Default 3 seconds
+  // Range status counts per zone since the last summary (logged every 60 s)
+  struct StatusCounts {
+    uint32_t valid{0}, no_target{0}, invalid{0}, unknown{0};
+  };
+  StatusCounts status_counts_[2];
+  uint32_t last_status_summary_ms_{0};
+  void count_reading_(uint8_t zone_id, ReadingKind kind);
+  void log_status_summary_(uint32_t now);
 
   // Adaptive threshold configuration: continuously adjusts idle baseline
   // to handle environmental drift (temperature, lighting changes)
@@ -164,7 +172,6 @@ class Roode : public PollingComponent {
   uint32_t zones_empty_since_ = 0;
   bool zones_were_occupied_ = false;
 
-  void resetPathTracking();
   void updateAdaptiveThresholds();
 };
 

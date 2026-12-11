@@ -155,6 +155,12 @@ void VL53L1X::set_ranging_mode(const RangingMode *mode) {
 }
 
 optional<uint16_t> VL53L1X::read_distance(ROI *roi, VL53L1_Error &status) {
+  uint8_t range_status;
+  return this->read_distance(roi, status, range_status);
+}
+
+optional<uint16_t> VL53L1X::read_distance(ROI *roi, VL53L1_Error &status, uint8_t &range_status) {
+  range_status = 255;
   if (this->is_failed()) {
     ESP_LOGW(TAG, "Cannot read distance while component is failed");
     return {};
@@ -193,13 +199,15 @@ optional<uint16_t> VL53L1X::read_distance(ROI *roi, VL53L1_Error &status) {
     App.feed_wdt();
   }
 
-  // Get the results
-  uint16_t distance;
-  status = this->sensor.GetDistanceInMm(&distance);
+  // Get distance and range status in one read (same distance register as GetDistanceInMm)
+  VL53L1X_Result_t result;
+  status = this->sensor.GetResult(&result);
   if (status != VL53L1_ERROR_NONE) {
     ESP_LOGE(TAG, "Could not get distance, error code: %d", status);
     return {};
   }
+  uint16_t distance = result.Distance;
+  range_status = result.Status;
 
   // After reading the results reset the interrupt to be able to take another measurement
   status = this->sensor.ClearInterrupt();
@@ -213,7 +221,7 @@ optional<uint16_t> VL53L1X::read_distance(ROI *roi, VL53L1_Error &status) {
     return {};
   }
 
-  ESP_LOGV(TAG, "Finished distance read: %d", distance);
+  ESP_LOGV(TAG, "Finished distance read: %d, range status: %d", distance, range_status);
   return {distance};
 }
 
