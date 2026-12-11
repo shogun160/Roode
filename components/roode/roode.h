@@ -19,7 +19,7 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.6.2"
+#define VERSION "1.6.3"
 static const char *const TAG = "Roode";
 static const char *const SETUP = "Setup";
 static const char *const CALIBRATION = "Sensor Calibration";
@@ -154,13 +154,10 @@ class Roode : public PollingComponent {
   // The timeout only reports "Timeout"; it no longer resets the running sequence.
   PathTracker tracker_;
 
-  // Range status counts per zone since the last summary (logged every 60 s)
-  struct StatusCounts {
-    uint32_t valid{0}, no_target{0}, invalid{0}, unknown{0};
-  };
-  StatusCounts status_counts_[2];
+  // Raw range status codes per zone since the last summary (logged every 60 s)
+  RangeStatusHistogram status_counts_[2];
   uint32_t last_status_summary_ms_{0};
-  void count_reading_(uint8_t zone_id, ReadingKind kind);
+  void count_reading_(uint8_t zone_id, uint8_t range_status);
   void log_status_summary_(uint32_t now);
 
   // Adaptive threshold configuration: continuously adjusts idle baseline

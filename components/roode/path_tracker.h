@@ -47,8 +47,8 @@ struct RangeStatusHistogram {
 enum class ReadingKind : uint8_t {
   Valid,     // distance can be used
   NoTarget,  // sensor saw nothing (signal too weak / beyond range): zone is empty
-  Invalid,   // measurement failed (sigma, wrap, min range, hardware, I2C): ignore it
-  Unknown,   // undocumented range status: distance is used, but counted separately
+  Invalid,   // measurement failed (hardware fail, I2C error): ignore it
+  Flagged,   // range status other than valid: distance is used as in 1.6.0, but counted separately
 };
 
 static const uint16_t FAR_DISTANCE = 0xFFFF;
@@ -56,29 +56,28 @@ static const uint16_t FAR_DISTANCE = 0xFFFF;
 /**
  * Maps the range status of VL53L1X_GetResult() (ULD, already translated by status_rtn[])
  * to how Roode uses the reading.
+ *
+ * 1.6.1/1.6.2 treated SignalFail (2) as "no target". On a real door (sensor at 2.28 m, ROI 6x16, Long mode)
+ * one zone reported status 2 for almost every reading, the empty floor as well as a person walking through,
+ * while the distances were usable; crossings were lost. So only hardware failures are dropped, everything
+ * else keeps its distance as in 1.6.0 and is counted as flagged.
  */
 inline ReadingKind classify_range_status(uint8_t status) {
   switch (status) {
     case 0:  // RangeValid
     case 6:  // RangeValidNoWrapCheck: first range after StartRanging, which Roode calls for every read
       return ReadingKind::Valid;
-    case 2:  // SignalFail: return signal too weak, i.e. no target
-    case 4:  // PhaseOutOfLimit: target beyond the valid range
-      return ReadingKind::NoTarget;
-    case 1:  // SigmaFail: distance too uncertain
-    case 3:  // MinRangeFail
     case 5:  // HardwareFail
-    case 7:  // WrapTargetFail
       return ReadingKind::Invalid;
-    default:
-      return ReadingKind::Unknown;
+    default:  // 1 SigmaFail, 2 SignalFail, 3 MinRangeFail, 4 PhaseOutOfLimit, 7 WrapTargetFail, undocumented
+      return ReadingKind::Flagged;
   }
 }
 
 /**
  * Sample window of one zone. Before, a failed read simply kept the old samples, so a zone could stay
  * "occupied" on stale values. Now:
- *  - Valid/Unknown: the distance is added.
+ *  - Valid/Flagged: the distance is added.
  *  - NoTarget: a far value is added, so the zone reads as empty.
  *  - Invalid: nothing is added (the previous state holds); after max_invalid_in_row invalid reads in a row
  *    the window is cleared, so the zone cannot stay occupied on stale values.
@@ -93,7 +92,7 @@ class ZoneSamples {
   void add(ReadingKind kind, uint16_t distance) {
     switch (kind) {
       case ReadingKind::Valid:
-      case ReadingKind::Unknown:
+      case ReadingKind::Flagged:
         invalid_in_row_ = 0;
         push_(distance);
         break;
@@ -164,7 +163,7 @@ inline const char *crossing_name(Crossing c) {
 /** One reading as seen by the tracker. */
 struct ZoneReading {
   ReadingKind kind{ReadingKind::Valid};
-  uint16_t distance{FAR_DISTANCE};  // only meaningful for Valid/Unknown
+  uint16_t distance{FAR_DISTANCE};  // only meaningful for Valid/Flagged
   bool occupied{false};             // zone state after this reading
   uint16_t min{0};                  // current thresholds of the zone, for the below-min count
 };
@@ -174,7 +173,7 @@ struct ZoneDiag {
   uint16_t valid{0};
   uint16_t no_target{0};
   uint16_t invalid{0};
-  uint16_t unknown{0};
+  uint16_t flagged{0};
   uint16_t below_min{0};
   uint16_t min_distance{FAR_DISTANCE};      // smallest usable distance during the event
   uint16_t pre_min_distance{FAR_DISTANCE};  // smallest usable distance shortly before the event
@@ -311,8 +310,8 @@ class PathTracker {
       n += snprintf(buf + n, len - n, " pre=");
       n += fmt_dist_(buf + n, len - n, d.pre_min_distance);
       n += snprintf(buf + n, len - n, " n=%u lo=%u nt=%u err=%u", d.reads, d.below_min, d.no_target, d.invalid);
-      if (d.unknown)
-        n += snprintf(buf + n, len - n, " unk=%u", d.unknown);
+      if (d.flagged)
+        n += snprintf(buf + n, len - n, " flag=%u", d.flagged);
     }
     return n < 0 ? 0 : ((size_t) n >= len ? len - 1 : (size_t) n);
   }
@@ -331,7 +330,7 @@ class PathTracker {
   }
 
   void remember_pre_(uint8_t z, const ZoneReading &r, uint32_t now) {
-    if (r.kind != ReadingKind::Valid && r.kind != ReadingKind::Unknown)
+    if (r.kind != ReadingKind::Valid && r.kind != ReadingKind::Flagged)
       return;
     pre_[z][pre_pos_[z]] = {now, r.distance};
     pre_pos_[z] = (pre_pos_[z] + 1) % PRE_SIZE;
@@ -363,11 +362,11 @@ class PathTracker {
       case ReadingKind::Invalid:
         d.invalid++;
         break;
-      case ReadingKind::Unknown:
-        d.unknown++;
+      case ReadingKind::Flagged:
+        d.flagged++;
         break;
     }
-    if (r.kind == ReadingKind::Valid || r.kind == ReadingKind::Unknown) {
+    if (r.kind == ReadingKind::Valid || r.kind == ReadingKind::Flagged) {
       if (r.distance < d.min_distance)
         d.min_distance = r.distance;
       if (r.distance <= r.min)

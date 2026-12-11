@@ -222,14 +222,11 @@ static void test_invalid_readings() {
   // classify
   CHECK(classify_range_status(0) == ReadingKind::Valid);
   CHECK(classify_range_status(6) == ReadingKind::Valid);
-  CHECK(classify_range_status(2) == ReadingKind::NoTarget);
-  CHECK(classify_range_status(4) == ReadingKind::NoTarget);
-  CHECK(classify_range_status(1) == ReadingKind::Invalid);
-  CHECK(classify_range_status(3) == ReadingKind::Invalid);
-  CHECK(classify_range_status(5) == ReadingKind::Invalid);
-  CHECK(classify_range_status(7) == ReadingKind::Invalid);
-  CHECK(classify_range_status(9) == ReadingKind::Unknown);
-  CHECK(classify_range_status(255) == ReadingKind::Unknown);
+  CHECK(classify_range_status(5) == ReadingKind::Invalid);  // hardware fail only
+  for (uint8_t st : {1, 2, 3, 4, 7})  // distance used as in 1.6.0, counted as flagged
+    CHECK(classify_range_status(st) == ReadingKind::Flagged);
+  CHECK(classify_range_status(9) == ReadingKind::Flagged);
+  CHECK(classify_range_status(255) == ReadingKind::Flagged);
 
   // A zone must not stay occupied on stale values
   ZoneSamples zs(2, 3);
@@ -256,12 +253,23 @@ static void test_invalid_readings() {
   }, 2000);
   CHECK(o.entries == 1);
 
-  // A sigma-fail value inside the window is not taken as a person
+  // A hardware-fail value inside the window is not taken as a person
   Outcome g = run([](int z, uint32_t t) {
     if (z == 0 && in(t, 0, 2000)) return Measure{ReadingKind::Invalid, 500};
     return floor_();
   }, 3000);
   CHECK(g.count == 0 && g.entries == 0 && g.exits == 0);
+
+  // 2026-12-12 00:48, device with 1.6.2: zone 0 reported SignalFail (2) for nearly every reading, floor and
+  // person alike, and 1.6.2 lost both crossings. Flagged readings must keep their distance.
+  Outcome sf = run([](int z, uint32_t t) {
+    if (z == 0 && in(t, 0, 600)) return Measure{ReadingKind::Flagged, HEAD};  // going out: inner zone first
+    if (z == 1 && in(t, 300, 900)) return at(HEAD);
+    if (z == 0) return Measure{ReadingKind::Flagged, 2340};  // noisy floor, status 2
+    return floor_();
+  }, 2000);
+  CHECK(sf.exits == 1 && sf.count == -1);
+  CHECK(sf.last.zone[0].flagged > 0);
 
   // Idle floor reported as "no target": empty, no events
   Outcome n = run([](int, uint32_t) { return Measure{ReadingKind::NoTarget, 0}; }, 3000);

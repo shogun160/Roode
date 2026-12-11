@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.3
+
+### Fixes
+
+- **Crossings lost with 1.6.1/1.6.2**: SignalFail (range status 2) was treated as "no target". On the device one zone reported status 2 for almost every reading, for the empty floor as well as for a person walking through, while the distances were usable (1.6.0 used them and counted correctly). Now only hardware failures (5) and I2C errors are dropped; every other status keeps its distance as in 1.6.0 and is counted as flagged (`flag=` in the event diagnostics).
+- The 60 s summary now logs the raw range status codes per zone (`code:count`).
+
 ## 1.6.2
 
 ### Fixes
