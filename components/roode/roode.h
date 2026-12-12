@@ -2,6 +2,7 @@
 #include <math.h>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/number/number.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/application.h"
@@ -19,8 +20,11 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.7.0"
+#define VERSION "1.8.0"
 static const char *const TAG = "Roode";
+
+/** Settings that can be changed at runtime from Home Assistant (number entities, see number.py). */
+enum class Setting : uint8_t { MinEntry = 0, MaxEntry, MinExit, MaxExit, DoorMinDuration, COUNT };
 static const char *const SETUP = "Setup";
 static const char *const CALIBRATION = "Sensor Calibration";
 
@@ -111,6 +115,13 @@ class Roode : public PollingComponent {
   void set_door_filter(uint32_t min_duration_ms, bool reject_below_min) {
     tracker_.set_door_filter(min_duration_ms, reject_below_min);
   }
+
+  // Runtime settings (Home Assistant)
+  float get_setting(Setting s) const;
+  void apply_setting(Setting s, float value);
+  bool get_door_reject_below_min() const { return tracker_.get_door_reject_below_min(); }
+  void set_door_reject_below_min(bool reject);
+  void register_setting_number(Setting s, number::Number *n) { setting_numbers_[(uint8_t) s] = n; }
   void set_adaptive_threshold_enabled(bool enabled) { adaptive_threshold_enabled_ = enabled; }
   void set_adaptive_threshold_update_interval(uint32_t interval_ms) { adaptive_threshold_interval_ms_ = interval_ms; }
   void set_adaptive_threshold_alpha(float alpha) { adaptive_threshold_alpha_ = alpha; }
@@ -156,6 +167,9 @@ class Roode : public PollingComponent {
   // Path tracking: pure logic in path_tracker.h (unit-tested on the host, see tests/).
   // The timeout only reports "Timeout"; it no longer resets the running sequence.
   PathTracker tracker_;
+  number::Number *setting_numbers_[(uint8_t) Setting::COUNT]{};
+  /** Publishes the current values to the setting numbers (after calibration and adaptive updates). */
+  void publish_settings_();
 
   // Raw range status codes per zone since the last summary (logged every 60 s)
   RangeStatusHistogram status_counts_[2];

@@ -45,6 +45,21 @@ number:
   - platform: roode
     people_counter:
       name: $friendly_name people counter
+    min_entry:
+      name: $friendly_name min entry
+    max_entry:
+      name: $friendly_name max entry
+    min_exit:
+      name: $friendly_name min exit
+    max_exit:
+      name: $friendly_name max exit
+    door_min_duration:
+      name: $friendly_name door filter min duration
+
+switch:
+  - platform: roode
+    door_reject_below_min:
+      name: $friendly_name door filter reject below min
 
 binary_sensor:
   - platform: roode

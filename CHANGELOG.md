@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.0
+
+### New Features
+
+- **Settings in Home Assistant**: `min`/`max` per zone and the door filter can be changed at runtime, without flashing:
+  - `number` platform `roode`: `min_entry`, `max_entry`, `min_exit`, `max_exit` (mm), `door_min_duration` (ms)
+  - `switch` platform `roode`: `door_reject_below_min`
+  - Values set in Home Assistant are stored on the device and win over the YAML values (`restore_value: true` by default for the numbers, `RESTORE_DEFAULT_OFF` storage for the switch). Without a stored value the YAML value is used and shown. A value set from Home Assistant is absolute and replaces a percentage threshold of that zone.
+  - The numbers show the values after calibration and adaptive updates; the threshold sensors are updated as well.
+
 ## 1.7.0
 
 ### New Features

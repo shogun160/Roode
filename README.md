@@ -305,6 +305,32 @@ roode:
 
 Rejected sequences are not counted and show up as `Door` in the event diagnostics (`reason=short`, `below_min` or both). A person walking through in the very same event as the door edge is rejected too: the filter can miss a crossing, but does not add one. Both options are off by default.
 
+#### Settings in Home Assistant
+
+Thresholds and the door filter can be changed from Home Assistant without flashing (all optional):
+
+```yaml
+number:
+  - platform: roode
+    min_entry:
+      name: min zone 0
+    max_entry:
+      name: max zone 0
+    min_exit:
+      name: min zone 1
+    max_exit:
+      name: max zone 1
+    door_min_duration:
+      name: door filter min duration
+
+switch:
+  - platform: roode
+    door_reject_below_min:
+      name: door filter reject below min
+```
+
+The YAML values (`detection_thresholds`, `door_filter`) are the defaults. A value changed in Home Assistant is stored on the device and kept across reboots; it then wins over the YAML until it is changed again (set `restore_value: false` on a number to always start from the YAML). A value set in Home Assistant is absolute and replaces a percentage threshold. If `min` >= `max` in a zone, the log warns that nothing can be counted.
+
 #### Event diagnostics
 
 With the optional `event_diagnostics` text sensor (and always in the log) Roode publishes one line per finished event, e.g.
