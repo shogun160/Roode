@@ -205,6 +205,7 @@ void Roode::updateAdaptiveThresholds() {
 
         last_adaptive_update_time_ = now;
 
+        publish_settings_();
         // Publish updated threshold values if sensors are configured
         if (max_threshold_entry_sensor != nullptr) {
           max_threshold_entry_sensor->publish_state(entry->threshold->max);
@@ -262,6 +263,7 @@ void Roode::calibrate_zones() {
   publish_sensor_configuration(entry, exit, true);
   App.feed_wdt();
   publish_sensor_configuration(entry, exit, false);
+  publish_settings_();
   ESP_LOGI(SETUP, "Finished calibrating sensor zones");
 }
 
@@ -313,5 +315,75 @@ void Roode::publish_sensor_configuration(Zone *entry, Zone *exit, bool isMax) {
     exit_roi_width_sensor->publish_state(exit->roi->width);
   }
 }
+float Roode::get_setting(Setting s) const {
+  switch (s) {
+    case Setting::MinEntry:
+      return entry->threshold->min;
+    case Setting::MaxEntry:
+      return entry->threshold->max;
+    case Setting::MinExit:
+      return exit->threshold->min;
+    case Setting::MaxExit:
+      return exit->threshold->max;
+    case Setting::DoorMinDuration:
+      return tracker_.get_door_min_duration();
+    default:
+      return NAN;
+  }
+}
+
+void Roode::apply_setting(Setting s, float value) {
+  if (std::isnan(value) || value < 0)
+    return;
+  const uint16_t v = value > 65535.0f ? 65535 : (uint16_t) value;
+  switch (s) {
+    case Setting::MinEntry:
+      entry->threshold->set_min(v);
+      entry->threshold->min_percentage.reset();  // an absolute value from HA wins over a percentage
+      break;
+    case Setting::MaxEntry:
+      entry->threshold->set_max(v);
+      entry->threshold->max_percentage.reset();
+      break;
+    case Setting::MinExit:
+      exit->threshold->set_min(v);
+      exit->threshold->min_percentage.reset();
+      break;
+    case Setting::MaxExit:
+      exit->threshold->set_max(v);
+      exit->threshold->max_percentage.reset();
+      break;
+    case Setting::DoorMinDuration:
+      tracker_.set_door_filter((uint32_t) value, tracker_.get_door_reject_below_min());
+      ESP_LOGI(TAG, "Door filter min duration set to %lu ms", (unsigned long) tracker_.get_door_min_duration());
+      return;
+    default:
+      return;
+  }
+  ESP_LOGI(TAG, "Thresholds set: entry %u-%u mm, exit %u-%u mm", entry->threshold->min, entry->threshold->max,
+           exit->threshold->min, exit->threshold->max);
+  if (entry->threshold->min >= entry->threshold->max || exit->threshold->min >= exit->threshold->max) {
+    ESP_LOGW(TAG, "min >= max in a zone: that zone can never be occupied, nothing will be counted");
+  }
+  publish_sensor_configuration(entry, exit, true);
+  publish_sensor_configuration(entry, exit, false);
+}
+
+void Roode::set_door_reject_below_min(bool reject) {
+  tracker_.set_door_filter(tracker_.get_door_min_duration(), reject);
+  ESP_LOGI(TAG, "Door filter reject below min: %s", reject ? "on" : "off");
+}
+
+void Roode::publish_settings_() {
+  for (uint8_t i = 0; i < (uint8_t) Setting::COUNT; i++) {
+    number::Number *n = setting_numbers_[i];
+    if (n != nullptr) {
+      float v = get_setting((Setting) i);
+      if (!n->has_state() || n->state != v)
+        n->publish_state(v);
+    }
+  }
+}
+
 }  // namespace roode
 }  // namespace esphome

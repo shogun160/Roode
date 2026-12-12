@@ -1,0 +1,80 @@
+#pragma once
+// Home Assistant entities to change thresholds and the door filter at runtime.
+#include "esphome/components/number/number.h"
+#include "esphome/components/switch/switch.h"
+#include "esphome/core/component.h"
+#include "esphome/core/log.h"
+#include "esphome/core/preferences.h"
+#include "roode.h"
+
+namespace esphome {
+namespace roode {
+
+/**
+ * Number entity bound to one Roode setting. With restore_value a value set in Home Assistant is kept
+ * across reboots and wins over the YAML value; without a stored value the YAML value is shown.
+ */
+class RoodeSettingNumber : public number::Number, public Component {
+ public:
+  void set_roode(Roode *roode) { roode_ = roode; }
+  void set_setting(Setting s) { setting_ = s; }
+  void set_restore_value(bool restore) { restore_value_ = restore; }
+  // after Roode (PROCESSOR) so the thresholds from the YAML and the calibration are in place
+  float get_setup_priority() const override { return setup_priority::PROCESSOR - 1.0f; }
+
+  void setup() override {
+    roode_->register_setting_number(setting_, this);
+    float value;
+    if (restore_value_) {
+      pref_ = this->make_entity_preference<float>();
+      if (pref_.load(&value) && !std::isnan(value)) {
+        ESP_LOGI("roode.number", "Setting %u restored from flash: %.0f", (unsigned) setting_, value);
+        roode_->apply_setting(setting_, value);
+        this->publish_state(value);
+        return;
+      }
+    }
+    this->publish_state(roode_->get_setting(setting_));
+  }
+
+ protected:
+  void control(float value) override {
+    roode_->apply_setting(setting_, value);
+    this->publish_state(value);
+    if (restore_value_)
+      pref_.save(&value);
+  }
+
+  Roode *roode_{nullptr};
+  Setting setting_{Setting::MinEntry};
+  bool restore_value_{true};
+  ESPPreferenceObject pref_;
+};
+
+/** Switch for door_filter.reject_below_min. A state stored on the device wins over the YAML value. */
+class RoodeDoorBelowMinSwitch : public switch_::Switch, public Component {
+ public:
+  void set_roode(Roode *roode) { roode_ = roode; }
+  float get_setup_priority() const override { return setup_priority::PROCESSOR - 1.0f; }
+
+  void setup() override {
+    optional<bool> stored = this->get_initial_state();
+    if (stored.has_value()) {
+      roode_->set_door_reject_below_min(*stored);
+      this->publish_state(*stored);
+    } else {
+      this->publish_state(roode_->get_door_reject_below_min());
+    }
+  }
+
+ protected:
+  void write_state(bool state) override {
+    roode_->set_door_reject_below_min(state);
+    this->publish_state(state);
+  }
+
+  Roode *roode_{nullptr};
+};
+
+}  // namespace roode
+}  // namespace esphome
