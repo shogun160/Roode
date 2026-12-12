@@ -292,6 +292,19 @@ Every reading is taken together with the sensor's range status (`VL53L1X_GetResu
 
 Every 60 s the log shows the range status codes per zone (`code:count`, INFO if anything else than 0/6 occurred).
 
+#### Door filter
+
+A door that swings under the sensor can run through both zones in the order of a crossing. Its values overlap with people (e.g. leaf 335–870 mm, people 594–1117 mm), so `min`/`max` alone cannot separate them. The door filter looks at the whole event instead:
+
+```yaml
+roode:
+  door_filter:
+    min_duration: 300ms     # an entry/exit must last at least this long (0s = off)
+    reject_below_min: true  # reject it if any reading in the event was at or below min (the door edge)
+```
+
+Rejected sequences are not counted and show up as `Door` in the event diagnostics (`reason=short`, `below_min` or both). A person walking through in the very same event as the door edge is rejected too: the filter can miss a crossing, but does not add one. Both options are off by default.
+
 #### Event diagnostics
 
 With the optional `event_diagnostics` text sensor (and always in the log) Roode publishes one line per finished event, e.g.
@@ -300,7 +313,7 @@ With the optional `event_diagnostics` text sensor (and always in the log) Roode 
 Entry 1045ms seq=2,3,1,0 | z0 min=450 pre=2300 n=10 lo=0 nt=0 err=0 | z1 min=480 pre=480 n=10 lo=0 nt=0 err=0
 ```
 
-- result: `Entry`, `Exit`, `Invalid` (complete, but e.g. turned back) or `Discarded` (too short, e.g. only one zone)
+- result: `Entry`, `Exit`, `Invalid` (complete, but e.g. turned back), `Discarded` (too short, e.g. only one zone) or `Door` (rejected by the door filter, with `reason=`)
 - duration and the zone sequence (1 = zone 0, 2 = zone 1, 3 = both, 0 = empty), `timeout` if it was reached
 - per zone: smallest distance during the event, smallest distance in the 1.5 s before it (`pre`), readings (`n`), readings at or below `min` (`lo`), no-target (`nt`), failed (`err`) and flagged readings (`flag`, only shown if > 0)
 

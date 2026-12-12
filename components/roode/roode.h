@@ -19,7 +19,7 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.6.3"
+#define VERSION "1.7.0"
 static const char *const TAG = "Roode";
 static const char *const SETUP = "Setup";
 static const char *const CALIBRATION = "Sensor Calibration";
@@ -108,6 +108,9 @@ class Roode : public PollingComponent {
 
   // Configuration setters for new features
   void set_path_tracking_timeout(uint32_t timeout_ms) { tracker_.set_timeout(timeout_ms); }
+  void set_door_filter(uint32_t min_duration_ms, bool reject_below_min) {
+    tracker_.set_door_filter(min_duration_ms, reject_below_min);
+  }
   void set_adaptive_threshold_enabled(bool enabled) { adaptive_threshold_enabled_ = enabled; }
   void set_adaptive_threshold_update_interval(uint32_t interval_ms) { adaptive_threshold_interval_ms_ = interval_ms; }
   void set_adaptive_threshold_alpha(float alpha) { adaptive_threshold_alpha_ = alpha; }

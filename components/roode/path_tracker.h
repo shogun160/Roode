@@ -143,6 +143,14 @@ enum class Crossing : uint8_t {
   Exit,       // counted -1
   Invalid,    // full sequence, but neither entry nor exit (e.g. turned back)
   Discarded,  // too short to be a crossing (e.g. only one zone, or the door edge)
+  Door,       // entry/exit sequence rejected by the door filter (not counted)
+};
+
+/** Why the door filter rejected a crossing (bit flags). */
+enum DoorReason : uint8_t {
+  DOOR_REASON_NONE = 0,
+  DOOR_REASON_SHORT = 1,      // shorter than door_filter.min_duration
+  DOOR_REASON_BELOW_MIN = 2,  // a reading at or below min (the door edge) in the event
 };
 
 inline const char *crossing_name(Crossing c) {
@@ -155,6 +163,8 @@ inline const char *crossing_name(Crossing c) {
       return "Invalid";
     case Crossing::Discarded:
       return "Discarded";
+    case Crossing::Door:
+      return "Door";
     default:
       return "None";
   }
@@ -187,6 +197,7 @@ struct EventDiag {
   uint8_t seq_len{0};
   bool seq_overflow{false};
   bool timed_out{false};
+  uint8_t door_reason{DOOR_REASON_NONE};
   Crossing result{Crossing::None};
   ZoneDiag zone[2];
 };
@@ -212,6 +223,18 @@ class PathTracker {
   void set_timeout(uint32_t ms) { timeout_ms_ = ms; }
   uint32_t get_timeout() const { return timeout_ms_; }
   void set_invert(bool invert) { invert_ = invert; }
+  /**
+   * Door filter: an entry/exit sequence only counts if it lasted at least min_duration_ms and, with
+   * reject_below_min, no reading in the event was at or below the zone's min threshold.
+   * Measured at the door (2026-12-12): the swinging leaf runs through both zones in 167-206 ms and the edge
+   * reads 80-100 mm; people took 333-976 ms and never read below min. Both off by default.
+   */
+  void set_door_filter(uint32_t min_duration_ms, bool reject_below_min) {
+    door_min_duration_ms_ = min_duration_ms;
+    door_reject_below_min_ = reject_below_min;
+  }
+  uint32_t get_door_min_duration() const { return door_min_duration_ms_; }
+  bool get_door_reject_below_min() const { return door_reject_below_min_; }
 
   /** True while a sequence is running (at least one zone was occupied since the last reset). */
   bool in_event() const { return filling_ > 1; }
@@ -281,6 +304,17 @@ class PathTracker {
           else
             c = Crossing::Invalid;
         }
+        if (c == Crossing::Entry || c == Crossing::Exit) {
+          uint8_t reason = DOOR_REASON_NONE;
+          if (door_min_duration_ms_ > 0 && (now - cur_.start_ms) < door_min_duration_ms_)
+            reason |= DOOR_REASON_SHORT;
+          if (door_reject_below_min_ && (cur_.zone[0].below_min > 0 || cur_.zone[1].below_min > 0))
+            reason |= DOOR_REASON_BELOW_MIN;
+          if (reason != DOOR_REASON_NONE) {
+            cur_.door_reason = reason;
+            c = Crossing::Door;
+          }
+        }
         cur_.result = c;
         cur_.end_ms = now;
         last_ = cur_;
@@ -303,6 +337,10 @@ class PathTracker {
       n += snprintf(buf + n, len - n, ",…");
     if (e.timed_out && n > 0 && (size_t) n < len)
       n += snprintf(buf + n, len - n, " timeout");
+    if (e.door_reason && n > 0 && (size_t) n < len)
+      n += snprintf(buf + n, len - n, " reason=%s%s%s", (e.door_reason & DOOR_REASON_SHORT) ? "short" : "",
+                    (e.door_reason & DOOR_REASON_SHORT) && (e.door_reason & DOOR_REASON_BELOW_MIN) ? "," : "",
+                    (e.door_reason & DOOR_REASON_BELOW_MIN) ? "below_min" : "");
     for (uint8_t z = 0; z < 2 && n > 0 && (size_t) n < len; z++) {
       const ZoneDiag &d = e.zone[z];
       n += snprintf(buf + n, len - n, " | z%u min=", z);
@@ -391,6 +429,8 @@ class PathTracker {
 
   bool invert_{false};
   uint32_t timeout_ms_{3000};
+  uint32_t door_min_duration_ms_{0};
+  bool door_reject_below_min_{false};
   int path_[4]{0, 0, 0, 0};
   int filling_{1};
   int left_prev_{0};

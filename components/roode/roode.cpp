@@ -6,6 +6,12 @@ void Roode::dump_config() {
   ESP_LOGCONFIG(TAG, "Roode:");
   ESP_LOGCONFIG(TAG, "  Sample size: %d", samples);
   ESP_LOGCONFIG(TAG, "  Path tracking timeout: %lu ms (reports only, does not reset)", (unsigned long) tracker_.get_timeout());
+  if (tracker_.get_door_min_duration() > 0 || tracker_.get_door_reject_below_min()) {
+    ESP_LOGCONFIG(TAG, "  Door filter: min duration %lu ms, reject below min: %s",
+                  (unsigned long) tracker_.get_door_min_duration(), tracker_.get_door_reject_below_min() ? "yes" : "no");
+  } else {
+    ESP_LOGCONFIG(TAG, "  Door filter: off");
+  }
   ESP_LOGCONFIG(TAG, "  Adaptive thresholds: %s", adaptive_threshold_enabled_ ? "enabled" : "disabled");
   if (adaptive_threshold_enabled_) {
     ESP_LOGCONFIG(TAG, "    Update interval: %lu ms", adaptive_threshold_interval_ms_);
@@ -147,6 +153,8 @@ void Roode::path_tracking(Zone *zone, ReadingKind kind) {
       if (entry_exit_event_sensor != nullptr) {
         entry_exit_event_sensor->publish_state("Entry");
       }
+    } else if (r.crossing == Crossing::Door) {
+      ESP_LOGI("Roode pathTracking", "Door detected, not counted.");
     }
     char buf[256];
     PathTracker::format(tracker_.last_event(), buf, sizeof(buf));

@@ -21,6 +21,9 @@ roode:
     max: 85%
   # Test new v1.6.0 features
   path_tracking_timeout: 3s
+  door_filter:
+    min_duration: 300ms
+    reject_below_min: true
   adaptive_threshold:
     enabled: true
     update_interval: 60s
