@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.9.0
+
+### New Features
+
+- **Defaults for the settings** (`button` platform `roode`): `save_settings_as_default` stores the current `min`/`max` per zone and the door filter as defaults (flash, only when pressed); `reset_settings_to_default` applies them again through the number/switch entities, or the YAML values if nothing was stored. Handy for trying values and going back to the last good set.
+
+### Changes
+
+- **People counter stored in RTC memory instead of flash**: it changes with every crossing; with `esp8266: restore_from_flash: true` each change ended up as a flash write. RTC memory survives reboots and OTA updates, not a power loss. The stored value moves to a new slot once, so the counter starts at its minimum after updating.
+
 ## 1.8.0
 
 ### New Features

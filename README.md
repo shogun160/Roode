@@ -331,6 +331,21 @@ switch:
 
 The YAML values (`detection_thresholds`, `door_filter`) are the defaults. A value changed in Home Assistant is stored on the device and kept across reboots; it then wins over the YAML until it is changed again (set `restore_value: false` on a number to always start from the YAML). A value set in Home Assistant is absolute and replaces a percentage threshold. If `min` >= `max` in a zone, the log warns that nothing can be counted.
 
+#### Defaults for the settings
+
+```yaml
+button:
+  - platform: roode
+    save_settings_as_default:
+      name: save settings as default
+    reset_settings_to_default:
+      name: reset settings to default
+```
+
+"Save" stores the current thresholds and door filter as defaults (in flash, only when pressed; on the ESP8266 this needs `esp8266: restore_from_flash: true`). "Reset" applies them again; without stored defaults it goes back to the YAML values.
+
+The people counter itself is stored in RTC memory: it survives reboots and OTA updates, but not a power loss, so counting never wears the flash.
+
 #### Event diagnostics
 
 With the optional `event_diagnostics` text sensor (and always in the log) Roode publishes one line per finished event, e.g.

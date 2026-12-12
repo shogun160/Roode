@@ -32,6 +32,11 @@ roode:
     invert: false
 
 button:
+  - platform: roode
+    save_settings_as_default:
+      name: $friendly_name save settings as default
+    reset_settings_to_default:
+      name: $friendly_name reset settings to default
   - platform: restart
     name: $friendly_name Restart
     entity_category: config

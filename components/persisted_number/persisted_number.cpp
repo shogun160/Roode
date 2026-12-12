@@ -16,11 +16,14 @@ auto PersistedNumber::setup() -> void {
   if (!this->restore_value_) {
     value = this->traits.get_min_value();
   } else {
-    this->pref_ = global_preferences->make_preference<float>(this->get_object_id_hash());
+    // RTC memory, not flash: the counter changes with every crossing, and on the ESP8266 with
+    // restore_from_flash every change would end up as a flash write. RTC survives reboots and OTA updates,
+    // not a power loss (after one the count is not reliable anyway).
+    this->pref_ = this->make_entity_preference<float>(0, false);
     if (this->pref_.load(&value)) {
-      ESP_LOGI("number", "'%s': Restored state %f", this->get_name().c_str(), value);
+      ESP_LOGI("number", "Restored state %f", value);
     } else {
-      ESP_LOGI("number", "'%s': No previous state found", this->get_name().c_str());
+      ESP_LOGI("number", "No previous state found");
       value = this->traits.get_min_value();
     }
   }
