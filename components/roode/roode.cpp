@@ -43,6 +43,10 @@ void Roode::setup() {
 
   calibrate_zones();
 
+  // YAML values (after calibration, so percentage thresholds are resolved) as fallback for "reset to default"
+  yaml_defaults_ = current_settings_();
+  defaults_pref_ = global_preferences->make_preference<SettingsSnapshot>(fnv1_hash("roode_settings_defaults"), true);
+
   if (adaptive_threshold_enabled_) {
     ESP_LOGI(SETUP, "Adaptive thresholds enabled (interval: %lu ms, alpha: %.2f)",
              adaptive_threshold_interval_ms_, adaptive_threshold_alpha_);
@@ -383,6 +387,55 @@ void Roode::publish_settings_() {
         n->publish_state(v);
     }
   }
+}
+
+Roode::SettingsSnapshot Roode::current_settings_() const {
+  SettingsSnapshot s{};
+  s.magic = SETTINGS_MAGIC;
+  for (uint8_t i = 0; i < (uint8_t) Setting::COUNT; i++)
+    s.values[i] = get_setting((Setting) i);
+  s.reject_below_min = tracker_.get_door_reject_below_min() ? 1 : 0;
+  return s;
+}
+
+void Roode::apply_settings_(const SettingsSnapshot &s) {
+  for (uint8_t i = 0; i < (uint8_t) Setting::COUNT; i++) {
+    number::Number *n = setting_numbers_[i];
+    if (n != nullptr) {
+      // through the entity, so its stored value and Home Assistant follow
+      auto call = n->make_call();
+      call.set_value(s.values[i]);
+      call.perform();
+    } else {
+      apply_setting((Setting) i, s.values[i]);
+    }
+  }
+  if (door_switch_setter_) {
+    door_switch_setter_(s.reject_below_min != 0);
+  } else {
+    set_door_reject_below_min(s.reject_below_min != 0);
+  }
+}
+
+void Roode::save_settings_as_default() {
+  SettingsSnapshot s = current_settings_();
+  if (defaults_pref_.save(&s) && global_preferences->sync()) {
+    ESP_LOGI(TAG, "Saved as default: entry %.0f-%.0f mm, exit %.0f-%.0f mm, door filter %.0f ms, below min %s",
+             s.values[0], s.values[1], s.values[2], s.values[3], s.values[4], s.reject_below_min ? "on" : "off");
+  } else {
+    ESP_LOGW(TAG, "Could not store the defaults (ESP8266: needs restore_from_flash: true)");
+  }
+}
+
+void Roode::reset_settings_to_default() {
+  SettingsSnapshot s{};
+  if (defaults_pref_.load(&s) && s.magic == SETTINGS_MAGIC) {
+    ESP_LOGI(TAG, "Resetting settings to the saved defaults");
+  } else {
+    s = yaml_defaults_;
+    ESP_LOGI(TAG, "No saved defaults, resetting settings to the YAML values");
+  }
+  apply_settings_(s);
 }
 
 }  // namespace roode

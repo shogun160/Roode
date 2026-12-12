@@ -1,7 +1,13 @@
 #pragma once
 // Home Assistant entities to change thresholds and the door filter at runtime.
 #include "esphome/components/number/number.h"
+#include "esphome/core/defines.h"
+#ifdef USE_SWITCH
 #include "esphome/components/switch/switch.h"
+#endif
+#ifdef USE_BUTTON
+#include "esphome/components/button/button.h"
+#endif
 #include "esphome/core/component.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
@@ -51,6 +57,7 @@ class RoodeSettingNumber : public number::Number, public Component {
   ESPPreferenceObject pref_;
 };
 
+#ifdef USE_SWITCH
 /** Switch for door_filter.reject_below_min. A state stored on the device wins over the YAML value. */
 class RoodeDoorBelowMinSwitch : public switch_::Switch, public Component {
  public:
@@ -58,6 +65,12 @@ class RoodeDoorBelowMinSwitch : public switch_::Switch, public Component {
   float get_setup_priority() const override { return setup_priority::PROCESSOR - 1.0f; }
 
   void setup() override {
+    roode_->register_door_switch_setter([this](bool state) {
+      if (state)
+        this->turn_on();
+      else
+        this->turn_off();
+    });
     optional<bool> stored = this->get_initial_state();
     if (stored.has_value()) {
       roode_->set_door_reject_below_min(*stored);
@@ -75,6 +88,29 @@ class RoodeDoorBelowMinSwitch : public switch_::Switch, public Component {
 
   Roode *roode_{nullptr};
 };
+#endif  // USE_SWITCH
+
+#ifdef USE_BUTTON
+/** Button: store the current settings as defaults. */
+class RoodeSaveDefaultsButton : public button::Button {
+ public:
+  void set_roode(Roode *roode) { roode_ = roode; }
+
+ protected:
+  void press_action() override { roode_->save_settings_as_default(); }
+  Roode *roode_{nullptr};
+};
+
+/** Button: reset all settings to the stored defaults (or the YAML values). */
+class RoodeResetDefaultsButton : public button::Button {
+ public:
+  void set_roode(Roode *roode) { roode_ = roode; }
+
+ protected:
+  void press_action() override { roode_->reset_settings_to_default(); }
+  Roode *roode_{nullptr};
+};
+#endif  // USE_BUTTON
 
 }  // namespace roode
 }  // namespace esphome

@@ -1,5 +1,6 @@
 #pragma once
 #include <math.h>
+#include <functional>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/number/number.h"
@@ -7,6 +8,8 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 #include "esphome/core/log.h"
 #include "../vl53l1x/vl53l1x.h"
 #include "orientation.h"
@@ -20,7 +23,7 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.8.0"
+#define VERSION "1.9.0"
 static const char *const TAG = "Roode";
 
 /** Settings that can be changed at runtime from Home Assistant (number entities, see number.py). */
@@ -122,6 +125,13 @@ class Roode : public PollingComponent {
   bool get_door_reject_below_min() const { return tracker_.get_door_reject_below_min(); }
   void set_door_reject_below_min(bool reject);
   void register_setting_number(Setting s, number::Number *n) { setting_numbers_[(uint8_t) s] = n; }
+  /** Called by the door filter switch so a reset can drive it (keeps its stored state in sync). */
+  void register_door_switch_setter(std::function<void(bool)> f) { door_switch_setter_ = std::move(f); }
+
+  /** Stores the current thresholds and door filter as defaults (flash, only when pressed). */
+  void save_settings_as_default();
+  /** Applies the stored defaults, or the YAML values if nothing was stored. */
+  void reset_settings_to_default();
   void set_adaptive_threshold_enabled(bool enabled) { adaptive_threshold_enabled_ = enabled; }
   void set_adaptive_threshold_update_interval(uint32_t interval_ms) { adaptive_threshold_interval_ms_ = interval_ms; }
   void set_adaptive_threshold_alpha(float alpha) { adaptive_threshold_alpha_ = alpha; }
@@ -168,6 +178,18 @@ class Roode : public PollingComponent {
   // The timeout only reports "Timeout"; it no longer resets the running sequence.
   PathTracker tracker_;
   number::Number *setting_numbers_[(uint8_t) Setting::COUNT]{};
+  std::function<void(bool)> door_switch_setter_{};
+
+  struct SettingsSnapshot {
+    uint32_t magic;
+    float values[(uint8_t) Setting::COUNT];
+    uint8_t reject_below_min;
+  };
+  static const uint32_t SETTINGS_MAGIC = 0x52444631;  // "RDF1"
+  SettingsSnapshot yaml_defaults_{};
+  ESPPreferenceObject defaults_pref_;
+  SettingsSnapshot current_settings_() const;
+  void apply_settings_(const SettingsSnapshot &s);
   /** Publishes the current values to the setting numbers (after calibration and adaptive updates). */
   void publish_settings_();
 
