@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0
+
+### New Features
+
+- **Door filter** (`door_filter`, off by default): an entry/exit sequence only counts if it lasted at least `min_duration` and, with `reject_below_min`, no reading in the event was at or below `min`. Rejected sequences are not counted and appear as `Door … reason=short,below_min` in the event diagnostics and the log. Based on measurements at a door opening inward under the sensor: the leaf ran through both zones in 167–206 ms (5 false counts with `max: 1000mm`), its edge read 80–100 mm; people took 333–976 ms and never read below `min`.
+
 ## 1.6.3
 
 ### Fixes

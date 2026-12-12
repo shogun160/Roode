@@ -5,6 +5,7 @@
 #include <functional>
 #include <random>
 #include <string>
+#include <vector>
 
 #include "../components/roode/path_tracker.h"
 
@@ -321,6 +322,7 @@ static void test_format() {
   e.seq_len = EventDiag::MAX_SEQ;
   e.seq_overflow = true;
   e.timed_out = true;
+  e.door_reason = DOOR_REASON_SHORT | DOOR_REASON_BELOW_MIN;
   for (auto &z : e.zone)
     z = ZoneDiag{65535, 65535, 65535, 65535, 65535, 65535, 65534, 65534};
   char buf[256];
@@ -428,6 +430,105 @@ static void test_calibration_helpers() {
   CHECK(h.total() == 21);
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Door filter, replayed from the device log of 2026-12-12 01:19-01:21 (max 1000 mm, sampling 2,
+// zones read alternately every ~55 ms). Each step: {zone, distance}; every reading is 55 ms after the last.
+// ---------------------------------------------------------------------------------------------
+struct Step {
+  int zone;
+  uint16_t d;
+};
+
+static Outcome replay(const std::vector<Step> &steps, uint32_t door_min_ms, bool door_below_min,
+                      uint16_t max = 1000) {
+  const uint16_t MIN = 250;
+  PathTracker tr;
+  tr.set_timeout(3000);
+  tr.set_door_filter(door_min_ms, door_below_min);
+  ZoneSamples zs[2] = {ZoneSamples(2), ZoneSamples(2)};
+  Outcome o;
+  uint32_t t = 1000;
+  auto feed = [&](int zone, uint16_t d) {
+    zs[zone].add(ReadingKind::Valid, d);
+    ZoneReading r;
+    r.kind = ReadingKind::Valid;
+    r.distance = d;
+    r.occupied = zs[zone].occupied(MIN, max);
+    r.min = MIN;
+    TrackResult res = tr.update(zone, r, t);
+    t += 55;
+    if (res.event_finished) {
+      if (res.crossing == Crossing::Entry) { o.entries++; o.count++; }
+      if (res.crossing == Crossing::Exit) { o.exits++; o.count--; }
+      if (res.crossing == Crossing::Door) o.invalid++;  // reuse: door rejections
+      o.last = tr.last_event();
+      char buf[256];
+      PathTracker::format(o.last, buf, sizeof(buf));
+      o.last_text = buf;
+    }
+  };
+  for (int i = 0; i < 4; i++) feed(i % 2, 2300);  // idle floor
+  for (const Step &st : steps) feed(st.zone, st.d);
+  for (int i = 0; i < 6; i++) feed(i % 2, 2300);  // idle floor
+  return o;
+}
+
+static void test_door_filter() {
+  std::puts("door filter (replayed from the device log)");
+  // 01:19:56 "Exit 199ms seq=1,3,2,0 | z0 min=95 pre=655 | z1 min=94": the leaf swings inward through zone 0,
+  // then zone 1, the top edge passes both zones at ~95 mm.
+  const std::vector<Step> door_swing = {{0, 655}, {1, 600}, {0, 95}, {1, 94}};
+  Outcome off = replay(door_swing, 0, false);
+  CHECK(off.exits == 1);  // without the filter the door counts (what happened on the device)
+  Outcome on = replay(door_swing, 300, true);
+  CHECK(on.count == 0 && on.exits == 0 && on.invalid == 1);
+  CHECK(on.last.result == Crossing::Door);
+  CHECK(on.last.door_reason == (DOOR_REASON_SHORT | DOOR_REASON_BELOW_MIN));
+  std::printf("    diag: %s\n", on.last_text.c_str());
+  CHECK(on.last_text.find("reason=short,below_min") != std::string::npos);
+
+  // each criterion alone catches it
+  CHECK(replay(door_swing, 300, false).count == 0);
+  CHECK(replay(door_swing, 0, true).count == 0);
+
+  // 01:20:30 "Entry 167ms seq=2,3,1,0": short, no reading below min in the event -> only the duration catches it
+  const std::vector<Step> door_short = {{1, 900}, {0, 800}, {1, 2277}, {0, 2194}, {1, 2280}};
+  Outcome s1 = replay(door_short, 0, true);
+  CHECK(s1.entries == 1);  // below-min rule alone is not enough here
+  Outcome s2 = replay(door_short, 300, true);
+  CHECK(s2.count == 0 && s2.last.door_reason == DOOR_REASON_SHORT);
+  std::printf("    diag: %s\n", s2.last_text.c_str());
+
+  // People from the same test: exit 976 ms (min 820/792), entry 746 ms (741/668), exit 638 ms, entry 507 ms.
+  // Approximated as walking through with 5-9 readings per zone, no value below min.
+  std::vector<Step> exit_slow, entry_mid, exit_fast;
+  for (int i = 0; i < 9; i++) exit_slow.push_back({i % 2, (uint16_t) (i % 2 ? (i < 2 ? 2300 : 792) : (i < 7 ? 820 : 2300))});
+  for (int i = 0; i < 7; i++) entry_mid.push_back({i % 2, (uint16_t) (i % 2 ? (i < 5 ? 668 : 2300) : (i < 2 ? 2300 : 741))});
+  // the fastest real crossing seen so far: 333 ms (2026-12-11 23:53)
+  exit_fast = {{0, 700}, {1, 2300}, {0, 700}, {1, 650}, {0, 2300}, {1, 650}, {0, 2300}};
+  Outcome p1 = replay(exit_slow, 300, true);
+  Outcome p2 = replay(entry_mid, 300, true);
+  Outcome p3 = replay(exit_fast, 300, true);
+  std::printf("    person: %s\n", p1.last_text.c_str());
+  std::printf("    person: %s\n", p2.last_text.c_str());
+  std::printf("    person: %s\n", p3.last_text.c_str());
+  CHECK(p1.exits == 1 && p1.count == -1);
+  CHECK(p2.entries == 1 && p2.count == 1);
+  CHECK(p3.exits == 1 && p3.count == -1);
+  CHECK(p3.last.end_ms - p3.last.start_ms >= 300);
+
+  // Known limitation: a person and the door edge in the same event -> rejected (missed count, never a false one)
+  std::vector<Step> mixed = exit_slow;
+  mixed[3].d = 90;  // door edge in zone 1 while walking out
+  Outcome m = replay(mixed, 300, true);
+  CHECK(m.count == 0 && m.last.result == Crossing::Door && (m.last.door_reason & DOOR_REASON_BELOW_MIN));
+
+  // Turning back is still Invalid, not Door (the filter only looks at entry/exit sequences)
+  Outcome tb = replay({{1, 700}, {0, 700}, {1, 700}, {0, 2300}, {1, 2300}, {0, 2300}}, 300, true);
+  CHECK(tb.count == 0 && tb.last.result != Crossing::Door);
+}
+
 int main() {
   test_entry_and_exit();
   test_inverted();
@@ -442,6 +543,7 @@ int main() {
   test_format();
   test_differential();
   test_calibration_helpers();
+  test_door_filter();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

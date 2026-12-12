@@ -37,6 +37,9 @@ CONF_ADAPTIVE_THRESHOLD = "adaptive_threshold"
 CONF_ENABLED = "enabled"
 CONF_UPDATE_INTERVAL = "update_interval"
 CONF_ALPHA = "alpha"
+CONF_DOOR_FILTER = "door_filter"
+CONF_MIN_DURATION = "min_duration"
+CONF_REJECT_BELOW_MIN = "reject_below_min"
 
 Orientation = roode_ns.enum("Orientation")
 ORIENTATION_VALUES = {
@@ -102,6 +105,14 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_PATH_TRACKING_TIMEOUT, default="3s"): cv.positive_time_period_milliseconds,
         # Adaptive threshold: continuously adjusts idle baseline to handle environmental drift
         cv.Optional(CONF_ADAPTIVE_THRESHOLD, default={}): ADAPTIVE_THRESHOLD_SCHEMA,
+        # Door filter: an entry/exit only counts if it lasted at least min_duration and, with reject_below_min,
+        # no reading in the event was at or below min (a door edge close to the sensor). Off by default.
+        cv.Optional(CONF_DOOR_FILTER, default={}): cv.Schema(
+            {
+                cv.Optional(CONF_MIN_DURATION, default="0s"): cv.positive_time_period_milliseconds,
+                cv.Optional(CONF_REJECT_BELOW_MIN, default=False): cv.boolean,
+            }
+        ),
     }
 ).extend(cv.polling_component_schema("1s"))
 
@@ -127,6 +138,9 @@ async def to_code(config: Dict):
     cg.add(roode.set_adaptive_threshold_enabled(adaptive_config[CONF_ENABLED]))
     cg.add(roode.set_adaptive_threshold_update_interval(adaptive_config[CONF_UPDATE_INTERVAL]))
     cg.add(roode.set_adaptive_threshold_alpha(adaptive_config[CONF_ALPHA]))
+
+    door = config[CONF_DOOR_FILTER]
+    cg.add(roode.set_door_filter(door[CONF_MIN_DURATION], door[CONF_REJECT_BELOW_MIN]))
 
 
 def setup_zone(name: str, config: Dict, roode: cg.Pvariable):
