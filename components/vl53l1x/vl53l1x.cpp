@@ -185,14 +185,28 @@ optional<uint16_t> VL53L1X::read_distance(ROI *roi, VL53L1_Error &status, uint8_
   }
 
   status = this->sensor.StartRanging();
+  if (status != VL53L1_ERROR_NONE) {
+    ESP_LOGE(TAG, "Could not start ranging, error code: %d", status);
+    return {};
+  }
 
-  // Wait for the measurement to be ready
+  // Wait for the measurement to be ready, but not forever: a sensor that never reports data ready
+  // would otherwise block the loop for good while the watchdog keeps being fed.
+  // Limit: twice the timing budget plus a small margin (500 ms if no ranging mode is set yet).
   // TODO use interrupt_pin, if given, to await data ready instead of polling
+  const uint32_t wait_limit_ms = this->ranging_mode != nullptr ? 2U * this->ranging_mode->timing_budget + 10U : 500U;
+  const uint32_t wait_start = millis();
   uint8_t dataReady = false;
   while (!dataReady) {
     status = this->sensor.CheckForDataReady(&dataReady);
     if (status != VL53L1_ERROR_NONE) {
       ESP_LOGE(TAG, "Failed to check if data is ready, error code: %d", status);
+      return {};
+    }
+    if (!dataReady && millis() - wait_start >= wait_limit_ms) {
+      ESP_LOGW(TAG, "No measurement after %ums, skipping this reading", (unsigned) wait_limit_ms);
+      this->sensor.StopRanging();
+      status = VL53L1_ERROR_TIME_OUT;
       return {};
     }
     delay(1);
