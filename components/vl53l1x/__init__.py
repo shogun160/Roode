@@ -108,8 +108,8 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: Dict):
-    cg.add_library("Wire", None)  # Required for VL53L1X_ULD to find Wire.h
-    cg.add_library("rneurink/VL53L1X_ULD", "1.2.3")
+    # VL53L1X_ULD 1.2.3 is bundled in this component and uses the ESPHome I2C bus,
+    # so neither the external library nor Arduino Wire is needed (works with ESP-IDF too).
 
     vl53l1x = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(vl53l1x, config)

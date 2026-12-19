@@ -17,8 +17,9 @@ jobs:
         run: make -C tests
   validate:
     strategy:
+      fail-fast: false
       matrix:
-        esp: ["esp32", "esp8266"]
+        esp: ["esp32", "esp32_idf", "esp8266"]
     name: Validate ${{ matrix.esp }} config
     runs-on: ubuntu-latest
     steps:
@@ -37,11 +38,13 @@ jobs:
         run: esphome config ci/${{ matrix.esp }}.yaml
 
       - name: Validate ${{ matrix.esp }} manual Config
+        if: matrix.esp != 'esp32_idf'
         run: esphome config ci/${{ matrix.esp }}_manual.yaml
   build:
     strategy:
+      fail-fast: false
       matrix:
-        esp: ["esp32", "esp8266"]
+        esp: ["esp32", "esp32_idf", "esp8266"]
     name: Build ${{ matrix.esp }} firmware
     runs-on: ubuntu-latest
     steps:
@@ -59,4 +62,5 @@ jobs:
         run: esphome compile ci/${{ matrix.esp }}.yaml
 
       - name: Build ${{ matrix.esp }} manual config
+        if: matrix.esp != 'esp32_idf'
         run: esphome compile ci/${{ matrix.esp }}_manual.yaml
