@@ -1,5 +1,6 @@
 
 #include "VL53L1X_ULD.h"
+#include "esphome/core/hal.h"  // millis(), delay() without Arduino
 
 /**
  * @brief This function instantiates the class object
@@ -28,10 +29,10 @@ VL53L1_Error VL53L1X_ULD::Init() {
  */
 VL53L1_Error VL53L1X_ULD::Begin(uint8_t i2cAddress) {
     uint8_t isBooted = 0;
-    uint16_t startTime = millis();
-    while (!(isBooted & 1) && (millis() < (startTime + 100))) {
+    uint16_t startTime = esphome::millis();
+    while (!(isBooted & 1) && (esphome::millis() < (startTime + 100))) {
         GetBootState(&isBooted);
-        delay(5);
+        esphome::delay(5);
     }
 
     // Check if the device has booted. If not a timeout has occured
@@ -39,11 +40,11 @@ VL53L1_Error VL53L1X_ULD::Begin(uint8_t i2cAddress) {
         // Begin was initialized with another I2C address. This could mean the init would fail as the sensor was already initialized before.
         // The I2C address only changes when calling SetI2CAddress or by being powered down.
         SetI2CAddress(i2cAddress);
-        delay(100);
-        startTime = millis();
-        while (!(isBooted & 1) && (millis() < (startTime + 100))) {
+        esphome::delay(100);
+        startTime = esphome::millis();
+        while (!(isBooted & 1) && (esphome::millis() < (startTime + 100))) {
             GetBootState(&isBooted);
-            delay(5);
+            esphome::delay(5);
         }
         if (!(isBooted & 1)) {
             return VL53L1_ERROR_TIME_OUT;

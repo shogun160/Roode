@@ -7,10 +7,8 @@
 #define _VL53L1_PLATFORM_H_
 
 #include "vl53l1_types.h"
-#include "../core/vl53l1_error_codes.h"
-#include "../core/VL53L1X_api.h"
-#include "Arduino.h"
-#include "Wire.h"
+#include "vl53l1_error_codes.h"
+#include "VL53L1X_api.h"
 
 #ifdef __cplusplus
 extern "C"

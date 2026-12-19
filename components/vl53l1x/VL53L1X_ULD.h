@@ -1,9 +1,9 @@
 #ifndef __VL53L1X_ULD_H
 #define __VL53L1X_ULD_H
 
-#include "platform/vl53l1_platform.h"
-#include "core/VL53L1X_api.h"
-#include "core/VL53L1X_calibration.h"
+#include "vl53l1_platform.h"
+#include "VL53L1X_api.h"
+#include "VL53L1X_calibration.h"
 
 /**
  * 

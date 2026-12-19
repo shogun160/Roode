@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.11.0
+
+### Changes
+
+- **VL53L1X driver bundled, runs on the ESPHome I2C bus**: the VL53L1X_ULD library 1.2.3 (BSD 3-Clause, by rneurink, see `components/vl53l1x/LICENSE_VL53L1X_ULD`) is now part of the `vl53l1x` component. Its I2C layer uses the ESPHome I2C bus instead of Arduino `Wire`, and its timing uses the ESPHome HAL. The external `rneurink/VL53L1X_ULD` and `Wire` dependencies are gone: the build no longer depends on the PlatformIO registry, and the component works with the ESP-IDF framework (new CI build `esp32_idf`). Only the include paths, the timing calls and the I2C layer differ from the original library. Idea taken from the fork deltafish32/Roode.
+- **I2C errors are now reported**: the original Wire layer returned success for every transfer, so a failed transfer produced garbage values. Now a failed transfer returns `VL53L1_ERROR_CONTROL_INTERFACE`; the reading is dropped (`Invalid`, counted as `err` in the event diagnostics) instead of being used.
+
 ## 1.10.1
 
 ### Bug Fixes

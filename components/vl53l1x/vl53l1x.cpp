@@ -1,4 +1,5 @@
 #include "vl53l1x.h"
+#include "VL53L1X_i2ccoms.h"
 
 namespace esphome {
 namespace vl53l1x {
@@ -25,6 +26,9 @@ void VL53L1X::dump_config() {
 
 void VL53L1X::setup() {
   ESP_LOGD(TAG, "Beginning setup");
+
+  // The bundled VL53L1X_ULD driver talks to the sensor through the ESPHome I2C bus (no Arduino Wire)
+  i2c_set_bus(this->bus_);
 
   // TODO use xshut_pin, if given, to change address
   auto status = this->init();
