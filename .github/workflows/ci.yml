@@ -17,6 +17,7 @@ jobs:
         run: make -C tests
   validate:
     strategy:
+      fail-fast: false
       matrix:
         esp: ["esp32", "esp32_idf", "esp8266"]
     name: Validate ${{ matrix.esp }} config
@@ -41,6 +42,7 @@ jobs:
         run: esphome config ci/${{ matrix.esp }}_manual.yaml
   build:
     strategy:
+      fail-fast: false
       matrix:
         esp: ["esp32", "esp32_idf", "esp8266"]
     name: Build ${{ matrix.esp }} firmware
