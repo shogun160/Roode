@@ -1,0 +1,11 @@
+<<: !include common.yaml
+
+# Same as esp32.yaml, but with the ESP-IDF framework: proves the component builds without Arduino
+esp32:
+  board: wemos_d1_mini32
+  framework:
+    type: esp-idf
+
+i2c:
+  sda: 21
+  scl: 22
