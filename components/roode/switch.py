@@ -8,8 +8,10 @@ from . import Roode, CONF_ROODE_ID, roode_ns
 DEPENDENCIES = ["roode"]
 
 CONF_DOOR_REJECT_BELOW_MIN = "door_reject_below_min"
+CONF_REJECT_TIMED_OUT = "reject_timed_out"
 
 RoodeDoorBelowMinSwitch = roode_ns.class_("RoodeDoorBelowMinSwitch", switch.Switch, cg.Component)
+RoodeRejectTimedOutSwitch = roode_ns.class_("RoodeRejectTimedOutSwitch", switch.Switch, cg.Component)
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -22,6 +24,14 @@ CONFIG_SCHEMA = cv.Schema(
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon="mdi:door-closed-lock",
         ).extend(cv.COMPONENT_SCHEMA),
+        # reject_timed_out from Home Assistant; a state changed there is stored on the device
+        cv.Optional(CONF_REJECT_TIMED_OUT): switch.switch_schema(
+            RoodeRejectTimedOutSwitch,
+            block_inverted=True,
+            default_restore_mode="RESTORE_DEFAULT_OFF",
+            entity_category=ENTITY_CATEGORY_CONFIG,
+            icon="mdi:timer-off-outline",
+        ).extend(cv.COMPONENT_SCHEMA),
     }
 )
 
@@ -30,6 +40,11 @@ async def to_code(config):
     hub = await cg.get_variable(config[CONF_ROODE_ID])
     if CONF_DOOR_REJECT_BELOW_MIN in config:
         conf = config[CONF_DOOR_REJECT_BELOW_MIN]
+        var = await switch.new_switch(conf)
+        await cg.register_component(var, conf)
+        cg.add(var.set_roode(hub))
+    if CONF_REJECT_TIMED_OUT in config:
+        conf = config[CONF_REJECT_TIMED_OUT]
         var = await switch.new_switch(conf)
         await cg.register_component(var, conf)
         cg.add(var.set_roode(hub))

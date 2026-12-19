@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.10.0
+
+### New Features
+
+- **Do not count crossings with a timeout** (`reject_timed_out`, off by default; `switch` platform `roode`: `reject_timed_out`): an entry/exit sequence during which `path_tracking_timeout` was reached (no zone change for longer than the timeout, i.e. someone stood still) is not counted and appears as `Stalled … timeout` in the event diagnostics and the log. Seen at a front door over three days, checked against the door contact: all 5 entry/exit sequences with a timeout were false (4× people standing in the hall with the door closed, 1× someone taking a delivery at the open door and leaning out), while every real crossing changed zones at least every 3 s, including a 4.7 s exit with back and forth. Cost: a real crossing with a pause longer than the timeout is not counted either.
+
+### Changes
+
+- The stored defaults (`save_settings_as_default`) now include `reject_timed_out` and use a new storage key; defaults saved with 1.9.0 are ignored, so "reset to default" falls back to the YAML values until the defaults are saved again.
+
 ## 1.9.0
 
 ### New Features

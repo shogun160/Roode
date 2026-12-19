@@ -23,7 +23,7 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.9.0"
+#define VERSION "1.10.0"
 static const char *const TAG = "Roode";
 
 /** Settings that can be changed at runtime from Home Assistant (number entities, see number.py). */
@@ -118,15 +118,20 @@ class Roode : public PollingComponent {
   void set_door_filter(uint32_t min_duration_ms, bool reject_below_min) {
     tracker_.set_door_filter(min_duration_ms, reject_below_min);
   }
+  void set_reject_timed_out_config(bool reject) { tracker_.set_reject_timed_out(reject); }
 
   // Runtime settings (Home Assistant)
   float get_setting(Setting s) const;
   void apply_setting(Setting s, float value);
   bool get_door_reject_below_min() const { return tracker_.get_door_reject_below_min(); }
   void set_door_reject_below_min(bool reject);
+  bool get_reject_timed_out() const { return tracker_.get_reject_timed_out(); }
+  void set_reject_timed_out(bool reject);
   void register_setting_number(Setting s, number::Number *n) { setting_numbers_[(uint8_t) s] = n; }
   /** Called by the door filter switch so a reset can drive it (keeps its stored state in sync). */
   void register_door_switch_setter(std::function<void(bool)> f) { door_switch_setter_ = std::move(f); }
+  /** Same for the reject_timed_out switch. */
+  void register_timeout_switch_setter(std::function<void(bool)> f) { timeout_switch_setter_ = std::move(f); }
 
   /** Stores the current thresholds and door filter as defaults (flash, only when pressed). */
   void save_settings_as_default();
@@ -179,13 +184,16 @@ class Roode : public PollingComponent {
   PathTracker tracker_;
   number::Number *setting_numbers_[(uint8_t) Setting::COUNT]{};
   std::function<void(bool)> door_switch_setter_{};
+  std::function<void(bool)> timeout_switch_setter_{};
 
   struct SettingsSnapshot {
     uint32_t magic;
     float values[(uint8_t) Setting::COUNT];
     uint8_t reject_below_min;
+    uint8_t reject_timed_out;
   };
-  static const uint32_t SETTINGS_MAGIC = 0x52444631;  // "RDF1"
+  // "RDF2" since 1.10.0 (reject_timed_out added); defaults stored by 1.9.0 live under another key and are ignored
+  static const uint32_t SETTINGS_MAGIC = 0x52444632;
   SettingsSnapshot yaml_defaults_{};
   ESPPreferenceObject defaults_pref_;
   SettingsSnapshot current_settings_() const;

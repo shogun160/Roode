@@ -21,6 +21,7 @@ roode:
     max: 85%
   # Test new v1.6.0 features
   path_tracking_timeout: 3s
+  reject_timed_out: true
   door_filter:
     min_duration: 300ms
     reject_below_min: true
@@ -65,6 +66,8 @@ switch:
   - platform: roode
     door_reject_below_min:
       name: $friendly_name door filter reject below min
+    reject_timed_out:
+      name: $friendly_name reject crossings with timeout
 
 binary_sensor:
   - platform: roode

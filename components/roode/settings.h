@@ -88,6 +88,37 @@ class RoodeDoorBelowMinSwitch : public switch_::Switch, public Component {
 
   Roode *roode_{nullptr};
 };
+
+/** Switch for reject_timed_out. A state stored on the device wins over the YAML value. */
+class RoodeRejectTimedOutSwitch : public switch_::Switch, public Component {
+ public:
+  void set_roode(Roode *roode) { roode_ = roode; }
+  float get_setup_priority() const override { return setup_priority::PROCESSOR - 1.0f; }
+
+  void setup() override {
+    roode_->register_timeout_switch_setter([this](bool state) {
+      if (state)
+        this->turn_on();
+      else
+        this->turn_off();
+    });
+    optional<bool> stored = this->get_initial_state();
+    if (stored.has_value()) {
+      roode_->set_reject_timed_out(*stored);
+      this->publish_state(*stored);
+    } else {
+      this->publish_state(roode_->get_reject_timed_out());
+    }
+  }
+
+ protected:
+  void write_state(bool state) override {
+    roode_->set_reject_timed_out(state);
+    this->publish_state(state);
+  }
+
+  Roode *roode_{nullptr};
+};
 #endif  // USE_SWITCH
 
 #ifdef USE_BUTTON

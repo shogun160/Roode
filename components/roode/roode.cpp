@@ -12,6 +12,7 @@ void Roode::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "  Door filter: off");
   }
+  ESP_LOGCONFIG(TAG, "  Reject crossings with a timeout: %s", tracker_.get_reject_timed_out() ? "yes" : "no");
   ESP_LOGCONFIG(TAG, "  Adaptive thresholds: %s", adaptive_threshold_enabled_ ? "enabled" : "disabled");
   if (adaptive_threshold_enabled_) {
     ESP_LOGCONFIG(TAG, "    Update interval: %lu ms", adaptive_threshold_interval_ms_);
@@ -45,7 +46,7 @@ void Roode::setup() {
 
   // YAML values (after calibration, so percentage thresholds are resolved) as fallback for "reset to default"
   yaml_defaults_ = current_settings_();
-  defaults_pref_ = global_preferences->make_preference<SettingsSnapshot>(fnv1_hash("roode_settings_defaults"), true);
+  defaults_pref_ = global_preferences->make_preference<SettingsSnapshot>(fnv1_hash("roode_settings_defaults_v2"), true);
 
   if (adaptive_threshold_enabled_) {
     ESP_LOGI(SETUP, "Adaptive thresholds enabled (interval: %lu ms, alpha: %.2f)",
@@ -159,6 +160,8 @@ void Roode::path_tracking(Zone *zone, ReadingKind kind) {
       }
     } else if (r.crossing == Crossing::Door) {
       ESP_LOGI("Roode pathTracking", "Door detected, not counted.");
+    } else if (r.crossing == Crossing::Stalled) {
+      ESP_LOGI("Roode pathTracking", "Crossing with timeout (someone stood still), not counted.");
     }
     char buf[256];
     PathTracker::format(tracker_.last_event(), buf, sizeof(buf));
@@ -378,6 +381,14 @@ void Roode::set_door_reject_below_min(bool reject) {
   ESP_LOGI(TAG, "Door filter reject below min: %s", reject ? "on" : "off");
 }
 
+void Roode::set_reject_timed_out(bool reject) {
+  tracker_.set_reject_timed_out(reject);
+  ESP_LOGI(TAG, "Reject crossings with a timeout: %s", reject ? "on" : "off");
+  if (reject && tracker_.get_timeout() == 0) {
+    ESP_LOGW(TAG, "path_tracking_timeout is 0: no crossing ever times out, so nothing is rejected");
+  }
+}
+
 void Roode::publish_settings_() {
   for (uint8_t i = 0; i < (uint8_t) Setting::COUNT; i++) {
     number::Number *n = setting_numbers_[i];
@@ -395,6 +406,7 @@ Roode::SettingsSnapshot Roode::current_settings_() const {
   for (uint8_t i = 0; i < (uint8_t) Setting::COUNT; i++)
     s.values[i] = get_setting((Setting) i);
   s.reject_below_min = tracker_.get_door_reject_below_min() ? 1 : 0;
+  s.reject_timed_out = tracker_.get_reject_timed_out() ? 1 : 0;
   return s;
 }
 
@@ -415,13 +427,21 @@ void Roode::apply_settings_(const SettingsSnapshot &s) {
   } else {
     set_door_reject_below_min(s.reject_below_min != 0);
   }
+  if (timeout_switch_setter_) {
+    timeout_switch_setter_(s.reject_timed_out != 0);
+  } else {
+    set_reject_timed_out(s.reject_timed_out != 0);
+  }
 }
 
 void Roode::save_settings_as_default() {
   SettingsSnapshot s = current_settings_();
   if (defaults_pref_.save(&s) && global_preferences->sync()) {
-    ESP_LOGI(TAG, "Saved as default: entry %.0f-%.0f mm, exit %.0f-%.0f mm, door filter %.0f ms, below min %s",
-             s.values[0], s.values[1], s.values[2], s.values[3], s.values[4], s.reject_below_min ? "on" : "off");
+    ESP_LOGI(TAG,
+             "Saved as default: entry %.0f-%.0f mm, exit %.0f-%.0f mm, door filter %.0f ms, below min %s, "
+             "reject timeout %s",
+             s.values[0], s.values[1], s.values[2], s.values[3], s.values[4], s.reject_below_min ? "on" : "off",
+             s.reject_timed_out ? "on" : "off");
   } else {
     ESP_LOGW(TAG, "Could not store the defaults (ESP8266: needs restore_from_flash: true)");
   }
