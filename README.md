@@ -283,6 +283,14 @@ When the timeout is reached:
 - A "Timeout" event is published to the `entry_exit_event` sensor (once per crossing)
 - The running crossing is kept and counted normally when it completes
 
+With `reject_timed_out: true` a crossing during which the timeout was reached is not counted at all and shows up as `Stalled` in the event diagnostics. Use it when people tend to stand in the doorway (hall, deliveries): standing still and then stepping out of the zones on the other side looks like a crossing. A real crossing with a pause longer than the timeout is not counted either. Off by default; it needs a timeout above 0.
+
+```yaml
+roode:
+  path_tracking_timeout: 3s
+  reject_timed_out: true
+```
+
 #### Range status
 
 Every reading is taken together with the sensor's range status (`VL53L1X_GetResult`):
@@ -327,6 +335,8 @@ switch:
   - platform: roode
     door_reject_below_min:
       name: door filter reject below min
+    reject_timed_out:
+      name: reject crossings with timeout
 ```
 
 The YAML values (`detection_thresholds`, `door_filter`) are the defaults. A value changed in Home Assistant is stored on the device and kept across reboots; it then wins over the YAML until it is changed again (set `restore_value: false` on a number to always start from the YAML). A value set in Home Assistant is absolute and replaces a percentage threshold. If `min` >= `max` in a zone, the log warns that nothing can be counted.

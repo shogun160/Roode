@@ -441,11 +441,12 @@ struct Step {
 };
 
 static Outcome replay(const std::vector<Step> &steps, uint32_t door_min_ms, bool door_below_min,
-                      uint16_t max = 1000) {
+                      uint16_t max = 1000, bool reject_timed_out = false) {
   const uint16_t MIN = 250;
   PathTracker tr;
   tr.set_timeout(3000);
   tr.set_door_filter(door_min_ms, door_below_min);
+  tr.set_reject_timed_out(reject_timed_out);
   ZoneSamples zs[2] = {ZoneSamples(2), ZoneSamples(2)};
   Outcome o;
   uint32_t t = 1000;
@@ -529,6 +530,81 @@ static void test_door_filter() {
   CHECK(tb.count == 0 && tb.last.result != Crossing::Door);
 }
 
+// Holds a zone state for `ms`: readings alternate zones every 55 ms, like the device.
+static void hold(std::vector<Step> &v, uint16_t d0, uint16_t d1, uint32_t ms) {
+  for (uint32_t t = 0; t < ms; t += 55) v.push_back({(int) (v.size() % 2), (uint16_t) (v.size() % 2 ? d1 : d0)});
+}
+
+static void test_reject_timed_out() {
+  std::puts("reject_timed_out (cases from the device, 2026-12-16 to 12-18, checked against the door contact)");
+  const uint16_t F = 2300, P = 650;  // floor, person
+
+  // 2026-12-18 21:30 "Exit 4474ms seq=1,3,2,0 timeout": taking a pizza at the open door. Inner zone, both,
+  // then standing in the outer zone for > 3 s, leaning out (zone empty) -> counted as exit, the way back was not seen.
+  std::vector<Step> pizza;
+  hold(pizza, P, F, 400);
+  hold(pizza, P, P, 400);
+  hold(pizza, F, P, 3600);
+  Outcome off = replay(pizza, 300, true);
+  CHECK(off.exits == 1);  // what happened on the device
+  CHECK(off.last.timed_out);
+  Outcome on = replay(pizza, 300, true, 1000, true);
+  CHECK(on.count == 0 && on.exits == 0);
+  CHECK(on.last.result == Crossing::Stalled);
+  std::printf("    diag: %s\n", on.last_text.c_str());
+  CHECK(on.last_text.find("Stalled") == 0 && on.last_text.find(" timeout") != std::string::npos);
+
+  // 2026-12-16 22:11 "Exit 15297ms seq=1,3,2,3,2,0 timeout", door closed: people standing in the hall.
+  std::vector<Step> hall;
+  hold(hall, P, F, 2000);
+  hold(hall, P, P, 6000);
+  hold(hall, F, P, 1000);
+  hold(hall, P, P, 3000);
+  hold(hall, F, P, 3000);
+  CHECK(replay(hall, 300, true).exits == 1);
+  Outcome h = replay(hall, 300, true, 1000, true);
+  CHECK(h.count == 0 && h.last.result == Crossing::Stalled);
+
+  // 2026-12-17 07:53 "Exit 4697ms seq=1,3,2,3,2,0", door open: a real exit with back and forth, longer than 3 s
+  // but no state held for 3 s -> still counted.
+  std::vector<Step> slow;
+  hold(slow, P, F, 900);
+  hold(slow, P, P, 1200);
+  hold(slow, F, P, 900);
+  hold(slow, P, P, 900);
+  hold(slow, F, P, 800);
+  Outcome sl = replay(slow, 300, true, 1000, true);
+  CHECK(sl.exits == 1 && sl.count == -1 && !sl.last.timed_out);
+  CHECK(sl.last.end_ms - sl.last.start_ms > 4000);
+
+  // Normal crossings are unaffected
+  std::vector<Step> normal;
+  hold(normal, P, F, 300);
+  hold(normal, P, P, 300);
+  hold(normal, F, P, 300);
+  CHECK(replay(normal, 300, true, 1000, true).exits == 1);
+
+  // The door filter still wins over Stalled
+  std::vector<Step> door_long = pizza;
+  door_long[20].d = 90;  // door edge in the (empty) inner zone while standing in the outer one
+  CHECK(replay(door_long, 300, true, 1000, true).last.result == Crossing::Door);
+
+  // Known cost: a real crossing with a pause longer than the timeout is not counted any more
+  std::vector<Step> pause;
+  hold(pause, F, P, 400);
+  hold(pause, P, P, 5000);
+  hold(pause, P, F, 400);
+  CHECK(replay(pause, 300, true).entries == 1);
+  Outcome pz = replay(pause, 300, true, 1000, true);
+  CHECK(pz.entries == 0 && pz.last.result == Crossing::Stalled);
+
+  // Timeout 0: nothing times out, nothing is rejected
+  PathTracker t0;
+  t0.set_timeout(0);
+  t0.set_reject_timed_out(true);
+  CHECK(t0.get_reject_timed_out() && t0.get_timeout() == 0);
+}
+
 int main() {
   test_entry_and_exit();
   test_inverted();
@@ -544,6 +620,7 @@ int main() {
   test_differential();
   test_calibration_helpers();
   test_door_filter();
+  test_reject_timed_out();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

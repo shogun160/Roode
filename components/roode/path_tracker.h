@@ -144,6 +144,7 @@ enum class Crossing : uint8_t {
   Invalid,    // full sequence, but neither entry nor exit (e.g. turned back)
   Discarded,  // too short to be a crossing (e.g. only one zone, or the door edge)
   Door,       // entry/exit sequence rejected by the door filter (not counted)
+  Stalled,    // entry/exit sequence with a timeout (someone stood still), rejected by reject_timed_out
 };
 
 /** Why the door filter rejected a crossing (bit flags). */
@@ -165,6 +166,8 @@ inline const char *crossing_name(Crossing c) {
       return "Discarded";
     case Crossing::Door:
       return "Door";
+    case Crossing::Stalled:
+      return "Stalled";
     default:
       return "None";
   }
@@ -235,6 +238,16 @@ class PathTracker {
   }
   uint32_t get_door_min_duration() const { return door_min_duration_ms_; }
   bool get_door_reject_below_min() const { return door_reject_below_min_; }
+  /**
+   * reject_timed_out: an entry/exit sequence during which the timeout was reached (no zone change for longer
+   * than the timeout, i.e. someone stood still) is not counted but reported as Stalled.
+   * Seen at the door (2026-12-16 to 12-18): all 5 entry/exit sequences with a timeout were false (people standing
+   * in the hall with the door closed, someone taking a delivery at the open door); every real crossing changed
+   * zones at least every 3 s, including a 4.7 s exit with back and forth. Costs: a real crossing with a pause
+   * longer than the timeout is not counted either. Off by default; needs a timeout > 0.
+   */
+  void set_reject_timed_out(bool reject) { reject_timed_out_ = reject; }
+  bool get_reject_timed_out() const { return reject_timed_out_; }
 
   /** True while a sequence is running (at least one zone was occupied since the last reset). */
   bool in_event() const { return filling_ > 1; }
@@ -313,6 +326,8 @@ class PathTracker {
           if (reason != DOOR_REASON_NONE) {
             cur_.door_reason = reason;
             c = Crossing::Door;
+          } else if (reject_timed_out_ && cur_.timed_out) {
+            c = Crossing::Stalled;
           }
         }
         cur_.result = c;
@@ -431,6 +446,7 @@ class PathTracker {
   uint32_t timeout_ms_{3000};
   uint32_t door_min_duration_ms_{0};
   bool door_reject_below_min_{false};
+  bool reject_timed_out_{false};
   int path_[4]{0, 0, 0, 0};
   int filling_{1};
   int left_prev_{0};

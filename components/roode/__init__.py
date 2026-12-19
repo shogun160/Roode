@@ -40,6 +40,7 @@ CONF_ALPHA = "alpha"
 CONF_DOOR_FILTER = "door_filter"
 CONF_MIN_DURATION = "min_duration"
 CONF_REJECT_BELOW_MIN = "reject_below_min"
+CONF_REJECT_TIMED_OUT = "reject_timed_out"
 
 Orientation = roode_ns.enum("Orientation")
 ORIENTATION_VALUES = {
@@ -103,6 +104,8 @@ CONFIG_SCHEMA = cv.Schema(
         # Path tracking timeout: reports "Timeout" if a crossing shows no zone change within this period.
         # Since 1.6.1 it only reports and does not reset the crossing. 0s disables it.
         cv.Optional(CONF_PATH_TRACKING_TIMEOUT, default="3s"): cv.positive_time_period_milliseconds,
+        # Do not count an entry/exit during which the timeout was reached (someone stood still). Off by default.
+        cv.Optional(CONF_REJECT_TIMED_OUT, default=False): cv.boolean,
         # Adaptive threshold: continuously adjusts idle baseline to handle environmental drift
         cv.Optional(CONF_ADAPTIVE_THRESHOLD, default={}): ADAPTIVE_THRESHOLD_SCHEMA,
         # Door filter: an entry/exit only counts if it lasted at least min_duration and, with reject_below_min,
@@ -132,6 +135,7 @@ async def to_code(config: Dict):
 
     # Path tracking timeout configuration
     cg.add(roode.set_path_tracking_timeout(config[CONF_PATH_TRACKING_TIMEOUT]))
+    cg.add(roode.set_reject_timed_out_config(config[CONF_REJECT_TIMED_OUT]))
 
     # Adaptive threshold configuration
     adaptive_config = config[CONF_ADAPTIVE_THRESHOLD]
