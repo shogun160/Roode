@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.1
+
+### Bug Fixes
+
+- **A hung sensor no longer blocks the device for good**: `read_distance()` waited without a limit for the VL53L1X to report data ready while feeding the watchdog, so a sensor that never answered froze the loop without a reboot. The wait now ends after twice the timing budget plus 10 ms (500 ms before a ranging mode is set); the reading is dropped like any other I2C/driver error (counted as `err` in the event diagnostics) and ranging is stopped. Idea taken from the fork deltafish32/Roode.
+- The return code of `StartRanging()` is now checked instead of being overwritten.
+
 ## 1.10.0
 
 ### New Features

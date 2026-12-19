@@ -23,7 +23,7 @@ namespace esphome {
 namespace roode {
 #define NOBODY 0
 #define SOMEONE 1
-#define VERSION "1.10.0"
+#define VERSION "1.10.1"
 static const char *const TAG = "Roode";
 
 /** Settings that can be changed at runtime from Home Assistant (number entities, see number.py). */
