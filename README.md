@@ -313,6 +313,20 @@ roode:
 
 Rejected sequences are not counted and show up as `Door` in the event diagnostics (`reason=short`, `below_min` or both). A person walking through in the very same event as the door edge is rejected too: the filter can miss a crossing, but does not add one. Both options are off by default.
 
+Two more options (1.12.0) win back crossings that the door filter or the path rules lose at an inward-opening door:
+
+```yaml
+roode:
+  door_filter:
+    below_min_max_duration: 800ms  # a reading below min only rejects crossings shorter than this (0s = always)
+    rescue_pushed_entry: true      # entering behind a door pushed open (see below)
+```
+
+- `below_min_max_duration`: someone pulling the door shut while walking out has the door edge under the sensor in the middle of the crossing. Door swings alone are short (130–283 ms at the reference door, 302–572 ms when the door is handled slowly), people pulling the door took 1.5–3.4 s. A crossing at least this long counts despite a reading below min.
+- `rescue_pushed_entry`: someone pushing the door open walks in right behind it. The swinging door shows up in the inner zone first, so the sequence reads `1,3,2,3,1,0` and was dropped as `Invalid`. With this option such a sequence (starts in the zone an entry ends in, ends with `2,3,1`) counts as an entry if both zones read at or below min right before the event (`pre` in the diagnostics: the door edge). Turning back inside without the door edge stays `Invalid`; the door filter and `reject_timed_out` still apply.
+
+A crossing counted by one of these rules shows `rescued=long_below_min` or `rescued=pushed_entry` in the event diagnostics. Both are off by default and were derived from one door (sensor 8 cm inside the door plane, door edge 6 cm below the sensor): check the diagnostics before relying on them elsewhere.
+
 #### Settings in Home Assistant
 
 Thresholds and the door filter can be changed from Home Assistant without flashing (all optional):
@@ -330,6 +344,8 @@ number:
       name: max zone 1
     door_min_duration:
       name: door filter min duration
+    below_min_max_duration:
+      name: door filter below min only under
 
 switch:
   - platform: roode
@@ -337,6 +353,8 @@ switch:
       name: door filter reject below min
     reject_timed_out:
       name: reject crossings with timeout
+    rescue_pushed_entry:
+      name: rescue entry behind pushed door
 ```
 
 The YAML values (`detection_thresholds`, `door_filter`) are the defaults. A value changed in Home Assistant is stored on the device and kept across reboots; it then wins over the YAML until it is changed again (set `restore_value: false` on a number to always start from the YAML). A value set in Home Assistant is absolute and replaces a percentage threshold. If `min` >= `max` in a zone, the log warns that nothing can be counted.

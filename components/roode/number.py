@@ -29,6 +29,7 @@ SETTINGS = {
     "min_exit": ("MinExit", 0, 4000, 10, "mm", "mdi:arrow-collapse-down"),
     "max_exit": ("MaxExit", 0, 4000, 10, "mm", "mdi:arrow-collapse-up"),
     "door_min_duration": ("DoorMinDuration", 0, 2000, 10, "ms", "mdi:door"),
+    "below_min_max_duration": ("BelowMinMaxDuration", 0, 10000, 50, "ms", "mdi:timer-sand"),
 }
 
 

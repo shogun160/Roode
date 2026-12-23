@@ -41,6 +41,8 @@ CONF_DOOR_FILTER = "door_filter"
 CONF_MIN_DURATION = "min_duration"
 CONF_REJECT_BELOW_MIN = "reject_below_min"
 CONF_REJECT_TIMED_OUT = "reject_timed_out"
+CONF_BELOW_MIN_MAX_DURATION = "below_min_max_duration"
+CONF_RESCUE_PUSHED_ENTRY = "rescue_pushed_entry"
 
 Orientation = roode_ns.enum("Orientation")
 ORIENTATION_VALUES = {
@@ -114,6 +116,10 @@ CONFIG_SCHEMA = cv.Schema(
             {
                 cv.Optional(CONF_MIN_DURATION, default="0s"): cv.positive_time_period_milliseconds,
                 cv.Optional(CONF_REJECT_BELOW_MIN, default=False): cv.boolean,
+                # 1.12.0: a reading below min only rejects crossings shorter than this (0s = always)
+                cv.Optional(CONF_BELOW_MIN_MAX_DURATION, default="0s"): cv.positive_time_period_milliseconds,
+                # 1.12.0: count Invalid 1,...,2,3,1 right after the door edge as an entry (inward-opening door)
+                cv.Optional(CONF_RESCUE_PUSHED_ENTRY, default=False): cv.boolean,
             }
         ),
     }
@@ -145,6 +151,8 @@ async def to_code(config: Dict):
 
     door = config[CONF_DOOR_FILTER]
     cg.add(roode.set_door_filter(door[CONF_MIN_DURATION], door[CONF_REJECT_BELOW_MIN]))
+    cg.add(roode.set_below_min_max_duration_config(door[CONF_BELOW_MIN_MAX_DURATION]))
+    cg.add(roode.set_rescue_pushed_entry_config(door[CONF_RESCUE_PUSHED_ENTRY]))
 
 
 def setup_zone(name: str, config: Dict, roode: cg.Pvariable):

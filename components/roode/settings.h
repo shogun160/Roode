@@ -119,6 +119,37 @@ class RoodeRejectTimedOutSwitch : public switch_::Switch, public Component {
 
   Roode *roode_{nullptr};
 };
+
+/** Switch for door_filter.rescue_pushed_entry. A state stored on the device wins over the YAML value. */
+class RoodeRescuePushedEntrySwitch : public switch_::Switch, public Component {
+ public:
+  void set_roode(Roode *roode) { roode_ = roode; }
+  float get_setup_priority() const override { return setup_priority::PROCESSOR - 1.0f; }
+
+  void setup() override {
+    roode_->register_rescue_switch_setter([this](bool state) {
+      if (state)
+        this->turn_on();
+      else
+        this->turn_off();
+    });
+    optional<bool> stored = this->get_initial_state();
+    if (stored.has_value()) {
+      roode_->set_rescue_pushed_entry(*stored);
+      this->publish_state(*stored);
+    } else {
+      this->publish_state(roode_->get_rescue_pushed_entry());
+    }
+  }
+
+ protected:
+  void write_state(bool state) override {
+    roode_->set_rescue_pushed_entry(state);
+    this->publish_state(state);
+  }
+
+  Roode *roode_{nullptr};
+};
 #endif  // USE_SWITCH
 
 #ifdef USE_BUTTON

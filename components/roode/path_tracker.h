@@ -154,6 +154,24 @@ enum DoorReason : uint8_t {
   DOOR_REASON_BELOW_MIN = 2,  // a reading at or below min (the door edge) in the event
 };
 
+/** Why a crossing counted although the plain rules would not have counted it (1.12.0). */
+enum class Rescue : uint8_t {
+  None,
+  PushedEntry,   // Invalid 1,...,2,3,1 right after the door edge: entering while pushing the door open
+  LongBelowMin,  // reading below min, but the crossing lasted at least below_min_max_duration
+};
+
+inline const char *rescue_name(Rescue r) {
+  switch (r) {
+    case Rescue::PushedEntry:
+      return "pushed_entry";
+    case Rescue::LongBelowMin:
+      return "long_below_min";
+    default:
+      return "none";
+  }
+}
+
 inline const char *crossing_name(Crossing c) {
   switch (c) {
     case Crossing::Entry:
@@ -201,6 +219,7 @@ struct EventDiag {
   bool seq_overflow{false};
   bool timed_out{false};
   uint8_t door_reason{DOOR_REASON_NONE};
+  Rescue rescue{Rescue::None};
   Crossing result{Crossing::None};
   ZoneDiag zone[2];
 };
@@ -239,6 +258,27 @@ class PathTracker {
   uint32_t get_door_min_duration() const { return door_min_duration_ms_; }
   bool get_door_reject_below_min() const { return door_reject_below_min_; }
   /**
+   * below_min_max_duration (1.12.0): with reject_below_min, a reading at or below min only rejects crossings
+   * shorter than this; longer ones count (Rescue::LongBelowMin). 0 = always reject (as before).
+   * Seen at the door (2026-12-12 to 12-23): door swings alone with a reading below min took 130-283 ms, once
+   * 440 ms (calibration) and 302/572 ms (handling the door during a rebuild); people pulling the door shut while
+   * walking out took 1533 and 3374 ms and were lost.
+   */
+  void set_below_min_max_duration(uint32_t ms) { below_min_max_duration_ms_ = ms; }
+  uint32_t get_below_min_max_duration() const { return below_min_max_duration_ms_; }
+  /**
+   * rescue_pushed_entry (1.12.0): an Invalid sequence that starts in the zone an entry ends in and ends with the
+   * entry tail 2,3,1 counts as an entry (Rescue::PushedEntry) if, right before the event, both zones read at or
+   * below min (the door edge passed under the sensor, see ZoneDiag::pre_min_distance). The door filter and
+   * reject_timed_out still apply. Seen at an inward-opening door (2026-12-14, 12-20, 12-23): someone pushing the
+   * door open walks in right behind it; the swinging door shows up in the inner zone first, so the sequence reads
+   * 1,3,2,3,1,0 and was dropped as Invalid. All three started at most 0.6 s after the door contact opened, with
+   * pre 57-67 mm in both zones; people leaving reached the sensor 1.3-3.6 s after the door swing (pre far).
+   * Off by default.
+   */
+  void set_rescue_pushed_entry(bool rescue) { rescue_pushed_entry_ = rescue; }
+  bool get_rescue_pushed_entry() const { return rescue_pushed_entry_; }
+  /**
    * reject_timed_out: an entry/exit sequence during which the timeout was reached (no zone change for longer
    * than the timeout, i.e. someone stood still) is not counted but reported as Stalled.
    * Seen at the door (2026-12-16 to 12-18): all 5 entry/exit sequences with a timeout were false (people standing
@@ -259,6 +299,7 @@ class PathTracker {
     const uint8_t z = zone_id ? 1 : 0;
 
     remember_pre_(z, r, now);
+    zone_min_[z] = r.min;
 
     // Timeout: report once, keep the sequence (resetting here miscounted people who stood still).
     if (filling_ > 1 && timeout_ms_ > 0 && !timeout_reported_ && (now - last_change_) > timeout_ms_) {
@@ -317,18 +358,29 @@ class PathTracker {
           else
             c = Crossing::Invalid;
         }
+        if (c == Crossing::Invalid && rescue_pushed_entry_ && pushed_entry_()) {
+          c = Crossing::Entry;
+          cur_.rescue = Rescue::PushedEntry;
+        }
         if (c == Crossing::Entry || c == Crossing::Exit) {
+          const uint32_t duration = now - cur_.start_ms;
           uint8_t reason = DOOR_REASON_NONE;
-          if (door_min_duration_ms_ > 0 && (now - cur_.start_ms) < door_min_duration_ms_)
+          if (door_min_duration_ms_ > 0 && duration < door_min_duration_ms_)
             reason |= DOOR_REASON_SHORT;
-          if (door_reject_below_min_ && (cur_.zone[0].below_min > 0 || cur_.zone[1].below_min > 0))
-            reason |= DOOR_REASON_BELOW_MIN;
+          if (door_reject_below_min_ && (cur_.zone[0].below_min > 0 || cur_.zone[1].below_min > 0)) {
+            if (below_min_max_duration_ms_ == 0 || duration < below_min_max_duration_ms_)
+              reason |= DOOR_REASON_BELOW_MIN;
+            else if (cur_.rescue == Rescue::None)
+              cur_.rescue = Rescue::LongBelowMin;
+          }
           if (reason != DOOR_REASON_NONE) {
             cur_.door_reason = reason;
             c = Crossing::Door;
           } else if (reject_timed_out_ && cur_.timed_out) {
             c = Crossing::Stalled;
           }
+          if (c != Crossing::Entry && c != Crossing::Exit)
+            cur_.rescue = Rescue::None;  // only a counted crossing is a rescue
         }
         cur_.result = c;
         cur_.end_ms = now;
@@ -338,6 +390,9 @@ class PathTracker {
         reset_();
       } else {
         path_[filling_ - 1] = all;
+        tail_[0] = tail_[1];
+        tail_[1] = tail_[2];
+        tail_[2] = all;
       }
     }
     return res;
@@ -356,6 +411,8 @@ class PathTracker {
       n += snprintf(buf + n, len - n, " reason=%s%s%s", (e.door_reason & DOOR_REASON_SHORT) ? "short" : "",
                     (e.door_reason & DOOR_REASON_SHORT) && (e.door_reason & DOOR_REASON_BELOW_MIN) ? "," : "",
                     (e.door_reason & DOOR_REASON_BELOW_MIN) ? "below_min" : "");
+    if (e.rescue != Rescue::None && n > 0 && (size_t) n < len)
+      n += snprintf(buf + n, len - n, " rescued=%s", rescue_name(e.rescue));
     for (uint8_t z = 0; z < 2 && n > 0 && (size_t) n < len; z++) {
       const ZoneDiag &d = e.zone[z];
       n += snprintf(buf + n, len - n, " | z%u min=", z);
@@ -427,6 +484,21 @@ class PathTracker {
     }
   }
 
+  /**
+   * Invalid sequence 1,...,2,3,1 (starts in the zone an entry ends in, ends with the entry tail) with the door
+   * edge right before the event in both zones. path_[1] is the first state, tail_ the last three states.
+   */
+  bool pushed_entry_() const {
+    if (path_[1] != 1 || tail_[0] != 2 || tail_[1] != 3 || tail_[2] != 1)
+      return false;
+    for (uint8_t z = 0; z < 2; z++) {
+      const uint16_t pre = cur_.zone[z].pre_min_distance;
+      if (pre == FAR_DISTANCE || pre > zone_min_[z])
+        return false;
+    }
+    return true;
+  }
+
   void push_seq_(int all) {
     if (cur_.seq_len < EventDiag::MAX_SEQ)
       cur_.seq[cur_.seq_len++] = (uint8_t) all;
@@ -436,6 +508,7 @@ class PathTracker {
 
   void reset_() {
     path_[0] = path_[1] = path_[2] = path_[3] = 0;
+    tail_[0] = tail_[1] = tail_[2] = 0;
     filling_ = 1;
     left_prev_ = 0;
     right_prev_ = 0;
@@ -447,7 +520,11 @@ class PathTracker {
   uint32_t door_min_duration_ms_{0};
   bool door_reject_below_min_{false};
   bool reject_timed_out_{false};
+  uint32_t below_min_max_duration_ms_{0};
+  bool rescue_pushed_entry_{false};
+  uint16_t zone_min_[2]{0, 0};
   int path_[4]{0, 0, 0, 0};
+  int tail_[3]{0, 0, 0};  // last three non-empty zone states of the running sequence
   int filling_{1};
   int left_prev_{0};
   int right_prev_{0};

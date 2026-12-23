@@ -13,6 +13,11 @@ void Roode::dump_config() {
     ESP_LOGCONFIG(TAG, "  Door filter: off");
   }
   ESP_LOGCONFIG(TAG, "  Reject crossings with a timeout: %s", tracker_.get_reject_timed_out() ? "yes" : "no");
+  if (tracker_.get_below_min_max_duration() > 0) {
+    ESP_LOGCONFIG(TAG, "  Readings below min only reject crossings shorter than %lu ms",
+                  (unsigned long) tracker_.get_below_min_max_duration());
+  }
+  ESP_LOGCONFIG(TAG, "  Rescue entries behind a pushed door: %s", tracker_.get_rescue_pushed_entry() ? "yes" : "no");
   ESP_LOGCONFIG(TAG, "  Adaptive thresholds: %s", adaptive_threshold_enabled_ ? "enabled" : "disabled");
   if (adaptive_threshold_enabled_) {
     ESP_LOGCONFIG(TAG, "    Update interval: %lu ms", adaptive_threshold_interval_ms_);
@@ -46,7 +51,7 @@ void Roode::setup() {
 
   // YAML values (after calibration, so percentage thresholds are resolved) as fallback for "reset to default"
   yaml_defaults_ = current_settings_();
-  defaults_pref_ = global_preferences->make_preference<SettingsSnapshot>(fnv1_hash("roode_settings_defaults_v2"), true);
+  defaults_pref_ = global_preferences->make_preference<SettingsSnapshot>(fnv1_hash("roode_settings_defaults_v3"), true);
 
   if (adaptive_threshold_enabled_) {
     ESP_LOGI(SETUP, "Adaptive thresholds enabled (interval: %lu ms, alpha: %.2f)",
@@ -334,6 +339,8 @@ float Roode::get_setting(Setting s) const {
       return exit->threshold->max;
     case Setting::DoorMinDuration:
       return tracker_.get_door_min_duration();
+    case Setting::BelowMinMaxDuration:
+      return tracker_.get_below_min_max_duration();
     default:
       return NAN;
   }
@@ -364,6 +371,11 @@ void Roode::apply_setting(Setting s, float value) {
       tracker_.set_door_filter((uint32_t) value, tracker_.get_door_reject_below_min());
       ESP_LOGI(TAG, "Door filter min duration set to %lu ms", (unsigned long) tracker_.get_door_min_duration());
       return;
+    case Setting::BelowMinMaxDuration:
+      tracker_.set_below_min_max_duration((uint32_t) value);
+      ESP_LOGI(TAG, "Readings below min reject crossings shorter than %lu ms (0 = always)",
+               (unsigned long) tracker_.get_below_min_max_duration());
+      return;
     default:
       return;
   }
@@ -389,6 +401,11 @@ void Roode::set_reject_timed_out(bool reject) {
   }
 }
 
+void Roode::set_rescue_pushed_entry(bool rescue) {
+  tracker_.set_rescue_pushed_entry(rescue);
+  ESP_LOGI(TAG, "Rescue entries behind a pushed door: %s", rescue ? "on" : "off");
+}
+
 void Roode::publish_settings_() {
   for (uint8_t i = 0; i < (uint8_t) Setting::COUNT; i++) {
     number::Number *n = setting_numbers_[i];
@@ -407,6 +424,7 @@ Roode::SettingsSnapshot Roode::current_settings_() const {
     s.values[i] = get_setting((Setting) i);
   s.reject_below_min = tracker_.get_door_reject_below_min() ? 1 : 0;
   s.reject_timed_out = tracker_.get_reject_timed_out() ? 1 : 0;
+  s.rescue_pushed_entry = tracker_.get_rescue_pushed_entry() ? 1 : 0;
   return s;
 }
 
@@ -432,16 +450,21 @@ void Roode::apply_settings_(const SettingsSnapshot &s) {
   } else {
     set_reject_timed_out(s.reject_timed_out != 0);
   }
+  if (rescue_switch_setter_) {
+    rescue_switch_setter_(s.rescue_pushed_entry != 0);
+  } else {
+    set_rescue_pushed_entry(s.rescue_pushed_entry != 0);
+  }
 }
 
 void Roode::save_settings_as_default() {
   SettingsSnapshot s = current_settings_();
   if (defaults_pref_.save(&s) && global_preferences->sync()) {
     ESP_LOGI(TAG,
-             "Saved as default: entry %.0f-%.0f mm, exit %.0f-%.0f mm, door filter %.0f ms, below min %s, "
-             "reject timeout %s",
+             "Saved as default: entry %.0f-%.0f mm, exit %.0f-%.0f mm, door filter %.0f ms, below min %s "
+             "(only below %.0f ms), reject timeout %s, rescue pushed entry %s",
              s.values[0], s.values[1], s.values[2], s.values[3], s.values[4], s.reject_below_min ? "on" : "off",
-             s.reject_timed_out ? "on" : "off");
+             s.values[5], s.reject_timed_out ? "on" : "off", s.rescue_pushed_entry ? "on" : "off");
   } else {
     ESP_LOGW(TAG, "Could not store the defaults (ESP8266: needs restore_from_flash: true)");
   }
