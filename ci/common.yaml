@@ -25,6 +25,8 @@ roode:
   door_filter:
     min_duration: 300ms
     reject_below_min: true
+    below_min_max_duration: 800ms
+    rescue_pushed_entry: true
   adaptive_threshold:
     enabled: true
     update_interval: 60s
@@ -61,6 +63,8 @@ number:
       name: $friendly_name max exit
     door_min_duration:
       name: $friendly_name door filter min duration
+    below_min_max_duration:
+      name: $friendly_name door filter below min only under
 
 switch:
   - platform: roode
@@ -68,6 +72,8 @@ switch:
       name: $friendly_name door filter reject below min
     reject_timed_out:
       name: $friendly_name reject crossings with timeout
+    rescue_pushed_entry:
+      name: $friendly_name rescue entry behind pushed door
 
 binary_sensor:
   - platform: roode

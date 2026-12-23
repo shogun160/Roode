@@ -441,12 +441,15 @@ struct Step {
 };
 
 static Outcome replay(const std::vector<Step> &steps, uint32_t door_min_ms, bool door_below_min,
-                      uint16_t max = 1000, bool reject_timed_out = false) {
+                      uint16_t max = 1000, bool reject_timed_out = false, uint32_t below_min_max_ms = 0,
+                      bool rescue_pushed_entry = false) {
   const uint16_t MIN = 250;
   PathTracker tr;
   tr.set_timeout(3000);
   tr.set_door_filter(door_min_ms, door_below_min);
   tr.set_reject_timed_out(reject_timed_out);
+  tr.set_below_min_max_duration(below_min_max_ms);
+  tr.set_rescue_pushed_entry(rescue_pushed_entry);
   ZoneSamples zs[2] = {ZoneSamples(2), ZoneSamples(2)};
   Outcome o;
   uint32_t t = 1000;
@@ -605,6 +608,186 @@ static void test_reject_timed_out() {
   CHECK(t0.get_reject_timed_out() && t0.get_timeout() == 0);
 }
 
+// ---------------------------------------------------------------------------------------------
+// 1.12.0: door context. Cases from the event diagnostics of 2026-12-12 to 12-23, checked against the door
+// contact (inward-opening door, zone 0 inside, sensor 8 cm inside the door plane, door edge 6 cm below it).
+// Settings as on the device: min 250, max 1000, door filter 300 ms + reject below min, reject_timed_out.
+// ---------------------------------------------------------------------------------------------
+static Outcome device(const std::vector<Step> &steps, uint32_t below_min_max_ms, bool rescue) {
+  return replay(steps, 300, true, 1000, true, below_min_max_ms, rescue);
+}
+
+static void test_pushed_entry() {
+  std::puts("rescue_pushed_entry (2026-12-14 17:35, 12-20 17:59, 12-23 21:31)");
+  const uint16_t F = 2300, P = 600, E0 = 67, E1 = 57;  // floor, person, door edge per zone
+
+  // "Invalid 1394ms seq=1,3,2,3,1,0 | z0 min=636 pre=67 | z1 min=602 pre=57": door contact opens, the door edge
+  // passes under the sensor, the inner zone sees the swinging door / the arm first, then the person walks in.
+  std::vector<Step> pushed;
+  hold(pushed, E0, E1, 220);
+  hold(pushed, P, F, 300);
+  hold(pushed, P, P, 300);
+  hold(pushed, F, P, 300);
+  hold(pushed, P, P, 250);
+  hold(pushed, P, F, 250);
+  Outcome off = device(pushed, 800, false);
+  CHECK(off.count == 0);  // what happened on the device
+  std::printf("    off: %s\n", off.last_text.c_str());
+  CHECK(off.last_text.find("Invalid") == 0 && off.last_text.find("seq=1,3,2,3,1,0") != std::string::npos);
+  Outcome on = device(pushed, 800, true);
+  std::printf("    on:  %s\n", on.last_text.c_str());
+  CHECK(on.entries == 1 && on.count == 1);
+  CHECK(on.last.result == Crossing::Entry && on.last.rescue == Rescue::PushedEntry);
+  CHECK(on.last_text.find("Entry") == 0 && on.last_text.find(" rescued=pushed_entry") != std::string::npos);
+
+  // Turning back inside without the door edge (someone opens, steps out, comes back): stays Invalid.
+  std::vector<Step> turn(pushed.begin() + 4, pushed.end());
+  std::vector<Step> turn_far;
+  hold(turn_far, F, F, 220);
+  turn_far.insert(turn_far.end(), turn.begin(), turn.end());
+  Outcome t = device(turn_far, 800, true);
+  CHECK(t.count == 0 && t.last.result == Crossing::Invalid && t.last.rescue == Rescue::None);
+
+  // The door edge only in one zone: not enough.
+  std::vector<Step> one = pushed;
+  for (size_t i = 0; i < 4; i++)
+    if (one[i].zone == 1) one[i].d = F;
+  CHECK(device(one, 800, true).count == 0);
+
+  // Door edge long before (more than the pre window): stays Invalid.
+  std::vector<Step> early;
+  hold(early, E0, E1, 220);
+  hold(early, F, F, 1700);
+  early.insert(early.end(), pushed.begin() + 4, pushed.end());
+  CHECK(device(early, 800, true).count == 0);
+
+  // Pulling the door shut from outside after leaving: "Invalid 2,3,2,0" right after the door edge. Not an entry.
+  std::vector<Step> shut;
+  hold(shut, E0, E1, 220);
+  hold(shut, F, P, 250);
+  hold(shut, P, P, 250);
+  hold(shut, F, P, 250);
+  Outcome sh = device(shut, 800, true);
+  CHECK(sh.count == 0 && sh.last.result == Crossing::Invalid);
+
+  // 1,3,1,0 (inner zone, both, back): no entry tail, stays Invalid.
+  std::vector<Step> short_back;
+  hold(short_back, E0, E1, 220);
+  hold(short_back, P, F, 300);
+  hold(short_back, P, P, 300);
+  hold(short_back, P, F, 300);
+  CHECK(device(short_back, 800, true).count == 0);
+
+  // A normal entry right after the door edge stays a normal entry (no rescue marker).
+  std::vector<Step> normal;
+  hold(normal, E0, E1, 220);
+  hold(normal, F, P, 300);
+  hold(normal, P, P, 300);
+  hold(normal, P, F, 300);
+  Outcome n = device(normal, 800, true);
+  CHECK(n.entries == 1 && n.last.rescue == Rescue::None);
+  CHECK(n.last_text.find("rescued") == std::string::npos);
+
+  // The rescued entry still has to pass reject_timed_out: standing still for more than 3 s -> Stalled.
+  std::vector<Step> stall;
+  hold(stall, E0, E1, 220);
+  hold(stall, P, F, 300);
+  hold(stall, P, P, 300);
+  hold(stall, F, P, 3600);
+  hold(stall, P, P, 250);
+  hold(stall, P, F, 250);
+  Outcome st = device(stall, 800, true);
+  CHECK(st.count == 0 && st.last.result == Crossing::Stalled && st.last.rescue == Rescue::None);
+
+  // ... and the door filter: a short sequence (< 300 ms) is a door, rescued or not.
+  std::vector<Step> quick = {{0, E0}, {1, E1}, {0, P}, {1, P}, {0, 2300}, {1, P}, {0, P}, {1, 2300}, {0, P}};
+  Outcome q = device(quick, 800, true);
+  CHECK(q.count == 0);
+}
+
+static void test_long_below_min() {
+  std::puts("below_min_max_duration (2026-12-18 09:34, 12-23 21:21; door alone 2026-12-12 and 12-21)");
+  const uint16_t F = 2300, P = 650, EDGE = 90;
+
+  // "Door 1533ms seq=1,3,2,3,2,0 reason=below_min | z0 min=97 | z1 min=90": walking out and pulling the door
+  // shut, the door edge passes under the sensor while the person is still in the zones.
+  std::vector<Step> out;
+  hold(out, P, F, 300);
+  hold(out, P, P, 300);
+  hold(out, F, P, 300);
+  hold(out, P, P, 300);
+  hold(out, F, P, 300);
+  // A reading below min frees the zone (sampling 2): the edge in zone 0 while both are occupied gives 3 -> 2,
+  // the edge in zone 1 on its last reading ends the event, as in the device sequence 1,3,2,3,2,0.
+  out[8].d = EDGE;               // zone 0
+  out[out.size() - 1].d = EDGE;  // zone 1
+  CHECK(out[8].zone == 0 && out.back().zone == 1);
+  Outcome off = device(out, 0, false);
+  std::printf("    off: %s\n", off.last_text.c_str());
+  CHECK(off.count == 0 && off.last.result == Crossing::Door && off.last.door_reason == DOOR_REASON_BELOW_MIN);
+  Outcome on = device(out, 800, false);
+  std::printf("    on:  %s\n", on.last_text.c_str());
+  CHECK(on.exits == 1 && on.count == -1 && on.last.rescue == Rescue::LongBelowMin);
+  CHECK(on.last_text.find("Exit") == 0 && on.last_text.find(" rescued=long_below_min") != std::string::npos);
+
+  // "Door 3374ms seq=1,3,1,3,1,3,2,0 reason=below_min | z1 min=210 lo=2": second person leaving.
+  std::vector<Step> second;
+  hold(second, P, F, 500);
+  hold(second, P, P, 500);
+  hold(second, P, F, 400);
+  hold(second, P, P, 500);
+  hold(second, P, F, 400);
+  hold(second, P, P, 500);
+  hold(second, F, P, 500);
+  second.back().d = 210;  // zone 1, last reading
+  CHECK(second.back().zone == 1);
+  CHECK(device(second, 0, false).count == 0);
+  Outcome s2 = device(second, 800, false);
+  CHECK(s2.exits == 1 && s2.last.rescue == Rescue::LongBelowMin);
+
+  // Door alone: 195 ms swing (short + below min), and the longer door events with a reading below min
+  // (440 ms during calibration 2026-12-12, 302 and 572 ms while handling the door on 2026-12-21).
+  const std::vector<Step> swing = {{0, 655}, {1, 600}, {0, 95}, {1, 94}};
+  CHECK(device(swing, 800, false).last.result == Crossing::Door);
+  for (uint32_t ms : {302u, 440u, 572u}) {
+    std::vector<Step> d;
+    uint32_t third = ms / 3;
+    hold(d, 700, F, third);
+    hold(d, 700, 700, third);
+    hold(d, F, 700, third);
+    if (d.back().zone != 1) d.push_back({1, 700});
+    d.back().d = 100;  // the door edge on the last reading of zone 1
+    Outcome o = device(d, 800, false);
+    std::printf("    door %ums: %s\n", ms, o.last_text.c_str());
+    // never counted; at 302 ms the short replay does not even form an entry/exit sequence (Invalid)
+    CHECK(o.count == 0 && o.last.result != Crossing::Entry && o.last.result != Crossing::Exit);
+    CHECK(o.last.rescue == Rescue::None);
+    if (ms >= 400) CHECK(o.last.result == Crossing::Door && o.last.door_reason == DOOR_REASON_BELOW_MIN);
+  }
+
+  // A long crossing with a reading below min still has to pass reject_timed_out
+  std::vector<Step> stall;
+  hold(stall, P, F, 300);
+  hold(stall, P, P, 300);
+  hold(stall, F, P, 3600);
+  hold(stall, P, P, 300);
+  hold(stall, F, P, 300);
+  stall[8].d = EDGE;
+  Outcome st = device(stall, 800, false);
+  CHECK(st.count == 0 && st.last.result == Crossing::Stalled && st.last.rescue == Rescue::None);
+
+  // Without reject_below_min the setting changes nothing (no marker either)
+  Outcome nb = replay(out, 300, false, 1000, true, 800, false);
+  CHECK(nb.exits == 1 && nb.last.rescue == Rescue::None);
+
+  // Getters
+  PathTracker t;
+  CHECK(t.get_below_min_max_duration() == 0 && !t.get_rescue_pushed_entry());
+  t.set_below_min_max_duration(800);
+  t.set_rescue_pushed_entry(true);
+  CHECK(t.get_below_min_max_duration() == 800 && t.get_rescue_pushed_entry());
+}
+
 int main() {
   test_entry_and_exit();
   test_inverted();
@@ -621,6 +804,8 @@ int main() {
   test_calibration_helpers();
   test_door_filter();
   test_reject_timed_out();
+  test_pushed_entry();
+  test_long_below_min();
   std::printf("%d checks, %d failures\n", checks, failures);
   return failures ? 1 : 0;
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.12.0
+
+### New Features
+
+- **Count people pulling the door shut while walking out** (`door_filter.below_min_max_duration`, default `0s` = off; `number` platform `roode`: `below_min_max_duration`): with `reject_below_min`, a reading at or below min now only rejects crossings shorter than this. Door swings alone took 130–283 ms at a front door (302–572 ms when the door was handled slowly), while two people pulling the door shut as they walked out took 1533 and 3374 ms and were lost as `Door … reason=below_min`. Suggested: 800 ms. Shows up as `rescued=long_below_min` in the event diagnostics.
+- **Count people entering behind a door pushed open** (`door_filter.rescue_pushed_entry`, off by default; `switch` platform `roode`: `rescue_pushed_entry`): at an inward-opening door the swinging leaf is seen in the inner zone first, so walking in right behind it reads `1,3,2,3,1,0` and was dropped as `Invalid`. Such a sequence (starts in the zone an entry ends in, ends with the entry tail `2,3,1`) now counts as an entry if both zones read at or below min right before the event (the door edge, `pre` in the diagnostics). The door filter and `reject_timed_out` still apply. Shows up as `rescued=pushed_entry`.
+
+Both rules come from the event diagnostics of 50 door openings over 12 days, checked against the door contact: they would have counted all 5 lost crossings (3 entries, 2 exits) without adding a false count. People entering reached the sensor 0.1–0.6 s after the door swing, people leaving 1.3–3.6 s after it; pulling the door shut from outside (`Invalid 2,3,2,0`), turning back inside and the door alone stay uncounted. Host tests replay the cases (126 checks).
+
+### Changes
+
+- The stored defaults (`save_settings_as_default`) include the two new settings and use a new storage key; defaults saved with 1.10.x/1.11.0 are ignored, so "reset to default" falls back to the YAML values until the defaults are saved again.
+
 ## 1.11.0
 
 ### Changes
